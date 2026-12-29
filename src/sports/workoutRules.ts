@@ -111,47 +111,72 @@ export function resolveCameraGoal(
   viewSelection: ViewSelection,
   lang: 'ar' | 'en' = 'ar',
   gender: GenderGroup = 'female',
+  aspect = 16 / 9,
+  drawerOpen = false,
 ): { pos: [number, number, number]; target: [number, number, number] } {
   const base = CAMERA_ANGLES.find((a) => a.id === angleId) ?? CAMERA_ANGLES[0];
   const isAll = viewSelection === 'all';
   const isMale = gender === 'male';
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.25 ? aspect : 16 / 9;
+  const isPortrait = safeAspect < 0.95;
+
+  // Compute horizontal FOV compensation so characters fit fully on narrow mobile screens
+  const vFovRad = (36 * Math.PI) / 180;
+  const tanHalfVFov = Math.tan(vFovRad * 0.5);
+  const tanHalfHFov = tanHalfVFov * safeAspect;
 
   if (isAll) {
-    // Generous wide framing for all 10 athletes spanning the crescent arc,
-    // shifted horizontally clear of the transparent side menu in RTL/LTR
-    const sideOffset = lang === 'ar' ? 0.38 : -0.38;
-    const wideScale = 2.05;
-    const allX = angleId === 'front' ? sideOffset : base.pos[0] * wideScale + sideOffset;
-    const allY = Math.max(1.35, base.pos[1] * 1.28);
-    const allZ = angleId === 'front' ? 6.8 : base.pos[2] * wideScale;
+    // 10 pedestals spaced 1.04m apart span ~10.2m edge-to-edge (+ breathing margin = 10.8m)
+    const lineupSpanWidth = 10.8;
+    const distToFitWidth = (lineupSpanWidth * 0.5) / Math.max(0.18, tanHalfHFov);
+    const distToFitHeight = 3.2 / tanHalfVFov;
+    const neededFrontZ = Math.max(11.6, Math.min(28.0, Math.max(distToFitWidth, distToFitHeight)));
+
+    // Only shift horizontally clear of the floating drawer when drawer is open on desktop
+    const sideOffset = drawerOpen && !isPortrait ? (lang === 'ar' ? 0.55 : -0.55) : 0;
+    const wideScale = neededFrontZ / 3.4;
+    const allX = angleId === 'front' ? sideOffset : base.pos[0] * wideScale * 0.65 + sideOffset;
+    const allY = isPortrait ? 1.85 : Math.max(1.55, base.pos[1] * 1.48);
+    const allZ = angleId === 'front' ? neededFrontZ : base.pos[2] * wideScale * 0.85;
     return {
       pos: [allX, allY, allZ],
-      target: [sideOffset, 0.92, 0],
+      target: [sideOffset, isPortrait ? 0.88 : 0.94, 0.15],
     };
   }
 
   // Solo athlete framing: target heights calibrated to male (~1.80m) vs female (~1.70m)
   const faceY = isMale ? 1.72 : 1.64;
   const upperY = isMale ? 1.32 : 1.24;
-  const bodyY = isMale ? 0.94 : 0.88;
+  const bodyY = isMale ? 0.93 : 0.88;
+  const totalHeight = isMale ? 2.15 : 2.02;
 
   if (angleId === 'face') {
+    const faceZoom = isPortrait ? 1.28 : 1.0;
     return {
-      pos: [base.pos[0], faceY + 0.04, base.pos[2]],
+      pos: [base.pos[0] * faceZoom, faceY + 0.04, base.pos[2] * faceZoom],
       target: [0, faceY, 0],
     };
   }
 
   if (angleId === 'upper') {
+    const upperZoom = isPortrait ? 1.45 : 1.0;
     return {
-      pos: [base.pos[0], upperY + 0.20, base.pos[2]],
+      pos: [base.pos[0] * upperZoom, upperY + 0.2, base.pos[2] * upperZoom],
       target: [0, upperY, 0],
     };
   }
 
+  // Ensure full body (head to pedestal plaque + open arms) fits cleanly on desktop and mobile portrait
+  const soloMinHeightDist = (totalHeight * (isPortrait ? 0.66 : 0.56)) / tanHalfVFov;
+  const soloMinWidthDist = (isPortrait ? 0.85 : 0.65) / Math.max(0.14, tanHalfHFov);
+  const baseDist = Math.hypot(base.pos[0], base.pos[2]);
+  const desiredDist = Math.max(baseDist, soloMinHeightDist, soloMinWidthDist);
+  const scaleXZ = desiredDist / Math.max(0.01, baseDist);
+  const sideOffset = drawerOpen && !isPortrait && angleId === 'front' ? (lang === 'ar' ? 0.22 : -0.22) : 0;
+
   return {
-    pos: [base.pos[0], base.pos[1], base.pos[2]],
-    target: [0, bodyY, 0],
+    pos: [base.pos[0] * scaleXZ + sideOffset, Math.max(base.pos[1], isPortrait ? 1.24 : 1.15), base.pos[2] * scaleXZ],
+    target: [sideOffset, isPortrait ? bodyY - 0.04 : bodyY, 0],
   };
 }
 
@@ -176,22 +201,31 @@ export function getWorkoutPhaseLabel(
   workoutId: WorkoutId | null,
   repCount: number,
   lang: 'ar' | 'en',
+  targetReps = 3,
+  currentSet = 1,
+  targetSets = 1,
 ): string {
-  const safeRep = Math.max(1, Math.min(3, Math.floor(repCount) || 1));
+  const safeTotal = Math.max(1, Math.min(20, Math.floor(targetReps) || 3));
+  const safeRep = Math.max(1, Math.min(safeTotal, Math.floor(repCount) || 1));
+  const setSuffixEn = targetSets > 1 ? ` · Set ${currentSet}/${targetSets}` : '';
+  const setSuffixAr = targetSets > 1 ? ` · مجموعة ${currentSet}/${targetSets}` : '';
+
   if (lang === 'en') {
     switch (phaseKey) {
       case 'walk_in':
-        return 'Stepping forward';
+        return 'Walking 3 steps forward';
       case 'pickup':
-        return workoutId === 'pushup' ? 'Lowering into plank' : 'Gripping weight';
+        return workoutId === 'pushup' ? 'Lowering into plank' : 'Bending to grip weight';
       case 'rep':
-        return `Rep ${safeRep} of 3`;
+        return `Rep ${safeRep} of ${safeTotal}${setSuffixEn}`;
       case 'putdown':
         return workoutId === 'pushup' ? 'Standing back up' : 'Setting weight down';
       case 'walk_back':
-        return 'Returning to mark';
+        return 'Returning 3 steps back';
       case 'done':
-        return 'Set complete (3/3)';
+        return targetSets > 1
+          ? `Complete (${targetSets} sets × ${safeTotal})`
+          : `Set complete (${safeTotal}/${safeTotal})`;
       default:
         return 'Ready';
     }
@@ -199,17 +233,19 @@ export function getWorkoutPhaseLabel(
 
   switch (phaseKey) {
     case 'walk_in':
-      return 'التقدم خطوتين للأمام';
+      return 'التقدم ٣ خطوات للأمام';
     case 'pickup':
-      return workoutId === 'pushup' ? 'النزول لوضع الضغط' : 'التقاط الوزن';
+      return workoutId === 'pushup' ? 'النزول لوضع الضغط' : 'الانحناء لإمساك الوزن';
     case 'rep':
-      return `العدة ${safeRep} من 3`;
+      return `العدة ${safeRep} من ${safeTotal}${setSuffixAr}`;
     case 'putdown':
-      return workoutId === 'pushup' ? 'الوقوف باستقامة' : 'إعادة الوزن للأرض';
+      return workoutId === 'pushup' ? 'الوقوف باستقامة' : 'إعادة الوزن بهدوء';
     case 'walk_back':
-      return 'العودة لمكان الوقوف';
+      return 'العودة ٣ خطوات لمكان الوقوف';
     case 'done':
-      return 'تمت المجموعة (3/3)';
+      return targetSets > 1
+        ? `تم التمرين (${targetSets} مجموعات × ${safeTotal})`
+        : `تمت المجموعة (${safeTotal}/${safeTotal})`;
     default:
       return 'جاهز';
   }

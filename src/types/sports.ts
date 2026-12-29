@@ -8,6 +8,20 @@ export type AthleteRigFamily = 'rocketbox' | 'dolores' | 'bip01' | 'rpm';
 
 export type WorkoutId = 'dumbbell_curl' | 'barbell_curl' | 'pushup';
 
+export type OutfitId = 'kill_bill' | 'bruce_lee' | 'taekwondo' | 'wetsuit' | 'base_skin';
+
+export interface OutfitMeta {
+  id: OutfitId;
+  shaderIndex: number;
+  labelAr: string;
+  labelEn: string;
+  descAr: string;
+  descEn: string;
+  swatchPrimary: string;
+  swatchSecondary: string;
+  swatchAccent: string;
+}
+
 export type ControlMode = 'rotate' | 'pan';
 
 export type CameraAngleId =
@@ -34,7 +48,36 @@ export interface WorkoutStatus {
   time: number;
   duration: number;
   repCount: number;
+  targetReps: number;
+  currentSet: number;
+  targetSets: number;
   phaseKey: WorkoutPhaseKey;
+}
+
+export type VoiceProviderMode = 'auto' | 'local';
+export type VoiceServerProvider = 'gemini' | 'openai_compatible' | 'none';
+
+export interface VoiceCommand {
+  action?: 'start_workout' | 'stop' | 'pause' | 'resume' | 'replay' | 'hide_ui' | 'show_ui' | 'set_view_all';
+  workout?: WorkoutId;
+  reps?: number;
+  sets?: number;
+  outfit?: OutfitId;
+  applyOutfitToAll?: boolean;
+  speed?: number;
+  angle?: CameraAngleId;
+  gender?: GenderGroup;
+  athleteId?: AthleteId;
+  rawText: string;
+  replyAr: string;
+  replyEn: string;
+  source: 'local' | 'ai';
+  provider?: VoiceServerProvider;
+}
+
+export interface VoiceServerStatus {
+  aiConfigured: boolean;
+  provider: VoiceServerProvider;
 }
 
 export interface AthleteDesignMeta {

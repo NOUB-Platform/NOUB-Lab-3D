@@ -11,6 +11,8 @@ import {
   resolveCameraGoal,
 } from './workoutRules';
 
+import { OUTFIT_CATALOG, getOutfitMeta } from './outfitCatalog';
+
 describe('resolveCameraGoal', () => {
   it('frames solo closer than all-10 lineup for the same angle', () => {
     const all = resolveCameraGoal('front', 'all', 'ar', 'female');
@@ -18,11 +20,22 @@ describe('resolveCameraGoal', () => {
     assert.ok(all.pos[2] > solo.pos[2], 'lineup camera should sit farther back than solo');
   });
 
-  it('offsets all-10 lineup horizontally clear of the transparent side menu in AR and EN', () => {
-    const ar = resolveCameraGoal('front', 'all', 'ar', 'male');
-    const en = resolveCameraGoal('front', 'all', 'en', 'male');
-    assert.ok(ar.target[0] > 0);
-    assert.ok(en.target[0] < 0);
+  it('centers lineup when drawer closed and offsets clear of open drawer on desktop AR/EN', () => {
+    const closedAr = resolveCameraGoal('front', 'all', 'ar', 'male', 16 / 9, false);
+    const openAr = resolveCameraGoal('front', 'all', 'ar', 'male', 16 / 9, true);
+    const openEn = resolveCameraGoal('front', 'all', 'en', 'male', 16 / 9, true);
+    assert.equal(closedAr.target[0], 0);
+    assert.ok(openAr.target[0] > 0);
+    assert.ok(openEn.target[0] < 0);
+  });
+
+  it('pulls camera farther back on narrow mobile portrait screens so characters fit fully', () => {
+    const desktopSolo = resolveCameraGoal('front', '01', 'ar', 'female', 1440 / 900, false);
+    const mobileSolo = resolveCameraGoal('front', '01', 'ar', 'female', 390 / 844, false);
+    const desktopAll = resolveCameraGoal('front', 'all', 'ar', 'female', 1440 / 900, false);
+    const mobileAll = resolveCameraGoal('front', 'all', 'ar', 'female', 390 / 844, false);
+    assert.ok(mobileSolo.pos[2] > desktopSolo.pos[2], 'solo should pull back on portrait mobile');
+    assert.ok(mobileAll.pos[2] > desktopAll.pos[2], 'lineup should pull back on portrait mobile');
   });
 
   it('adjusts face camera height slightly higher for taller male athletes', () => {
@@ -37,6 +50,20 @@ describe('resolveCameraGoal', () => {
       assert.equal(goal.pos.length, 3);
       assert.equal(goal.target.length, 3);
       assert.ok(goal.pos.every((n) => Number.isFinite(n)));
+    }
+  });
+});
+
+describe('OUTFIT_CATALOG', () => {
+  it('contains all 5 requested athletic outfits with localized labels', () => {
+    assert.deepEqual(
+      OUTFIT_CATALOG.map((o) => o.id),
+      ['kill_bill', 'bruce_lee', 'taekwondo', 'wetsuit', 'base_skin'],
+    );
+    for (const outfit of OUTFIT_CATALOG) {
+      assert.ok(outfit.labelAr.length > 0);
+      assert.ok(outfit.labelEn.length > 0);
+      assert.equal(getOutfitMeta(outfit.id).shaderIndex, outfit.shaderIndex);
     }
   });
 });

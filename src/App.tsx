@@ -9,7 +9,7 @@ import {
   SportsViewport,
   ZoomRequest,
 } from './components/SportsViewport';
-import { SideMenuPanel } from './components/SideMenuPanel';
+import { SideMenuPanel, ToolDrawerId } from './components/SideMenuPanel';
 import {
   LanguageToggle,
   PaletteRibbon,
@@ -22,11 +22,25 @@ import {
   CameraAngleId,
   ControlMode,
   GenderGroup,
+  OutfitId,
   ViewSelection,
+  VoiceCommand,
   WorkoutId,
   WorkoutStatus,
 } from './types/sports';
+import { DEFAULT_OUTFIT_ID } from './sports/outfitCatalog';
 import { clampSpeed } from './sports/workoutRules';
+import { clampReps, clampSets } from './sports/voiceCommandParser';
+
+const ALL_IDS: AthleteId[] = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10'];
+
+function createUniformOutfits(outfitId: OutfitId): Record<AthleteId, OutfitId> {
+  const map = {} as Record<AthleteId, OutfitId>;
+  for (const id of ALL_IDS) {
+    map[id] = outfitId;
+  }
+  return map;
+}
 
 const IDLE_WORKOUT: WorkoutStatus = {
   active: false,
@@ -34,6 +48,9 @@ const IDLE_WORKOUT: WorkoutStatus = {
   time: 0,
   duration: 1,
   repCount: 0,
+  targetReps: 3,
+  currentSet: 1,
+  targetSets: 1,
   phaseKey: 'idle',
 };
 
@@ -80,19 +97,40 @@ export function App() {
   const { lang, toggleLang } = useLangPreference();
   const isAr = lang === 'ar';
 
-  const [sideMenuOpen, setSideMenuOpen] = useState(true);
+  const [railVisible, setRailVisible] = useState(true);
+  const [activeDrawer, setActiveDrawer] = useState<ToolDrawerId>(null);
   const [gender, setGender] = useState<GenderGroup>('female');
   const [viewSelection, setViewSelection] = useState<ViewSelection>('all');
+  const [outfitsByAthlete, setOutfitsByAthlete] = useState<Record<AthleteId, OutfitId>>(() =>
+    createUniformOutfits(DEFAULT_OUTFIT_ID),
+  );
   const [controlMode, setControlMode] = useState<ControlMode>('rotate');
   const [activeWorkout, setActiveWorkout] = useState<WorkoutId | null>(null);
   const [workoutPlaying, setWorkoutPlaying] = useState(true);
   const [workoutVersion, setWorkoutVersion] = useState(0);
   const [workoutFollowCam, setWorkoutFollowCam] = useState(true);
   const [workoutSpeed, setWorkoutSpeed] = useState(1.0);
+  const [workoutReps, setWorkoutReps] = useState(3);
+  const [workoutSets, setWorkoutSets] = useState(1);
   const [workoutStatus, setWorkoutStatus] = useState<WorkoutStatus>(IDLE_WORKOUT);
 
   const [cameraRequest, setCameraRequest] = useState<CameraRequest | null>(null);
   const [zoomRequest, setZoomRequest] = useState<ZoomRequest | null>(null);
+
+  const handleChangeOutfit = useCallback(
+    (outfitId: OutfitId) => {
+      if (viewSelection === 'all') {
+        setOutfitsByAthlete(createUniformOutfits(outfitId));
+      } else {
+        setOutfitsByAthlete((prev) => ({ ...prev, [viewSelection]: outfitId }));
+      }
+    },
+    [viewSelection],
+  );
+
+  const handleApplyOutfitToAll = useCallback((outfitId: OutfitId) => {
+    setOutfitsByAthlete(createUniformOutfits(outfitId));
+  }, []);
 
   const handleStartWorkout = useCallback((id: WorkoutId) => {
     setActiveWorkout(id);
@@ -138,12 +176,82 @@ export function App() {
     setViewSelection(id);
   }, []);
 
+  const handleToggleRailVisible = useCallback(() => {
+    setRailVisible((prev) => {
+      if (prev) setActiveDrawer(null);
+      return !prev;
+    });
+  }, []);
+
+  const handleExecuteVoiceCommand = useCallback(
+    (cmd: VoiceCommand) => {
+      if (cmd.gender) {
+        setGender(cmd.gender);
+        setViewSelection(cmd.athleteId ?? 'all');
+      } else if (cmd.athleteId) {
+        setViewSelection(cmd.athleteId);
+      } else if (cmd.action === 'set_view_all') {
+        setViewSelection('all');
+      }
+
+      if (cmd.outfit) {
+        if (cmd.applyOutfitToAll || viewSelection === 'all') {
+          setOutfitsByAthlete(createUniformOutfits(cmd.outfit));
+        } else {
+          const targetId = cmd.athleteId ?? viewSelection;
+          setOutfitsByAthlete((prev) => ({ ...prev, [targetId]: cmd.outfit! }));
+        }
+      }
+
+      if (cmd.speed !== undefined) {
+        setWorkoutSpeed(clampSpeed(cmd.speed));
+      }
+      if (cmd.angle) {
+        setCameraRequest((prev) => ({ id: (prev?.id ?? 0) + 1, angle: cmd.angle! }));
+      }
+
+      if (cmd.reps !== undefined) {
+        setWorkoutReps(clampReps(cmd.reps));
+      }
+      if (cmd.sets !== undefined) {
+        setWorkoutSets(clampSets(cmd.sets));
+      }
+
+      if (cmd.workout) {
+        setActiveWorkout(cmd.workout);
+        setWorkoutPlaying(true);
+        setWorkoutVersion((v) => v + 1);
+      } else if (cmd.action === 'stop') {
+        setActiveWorkout(null);
+        setWorkoutPlaying(false);
+        setWorkoutStatus(IDLE_WORKOUT);
+        setCameraRequest((prev) => ({ id: (prev?.id ?? 0) + 1, angle: 'front' }));
+      } else if (cmd.action === 'pause') {
+        setWorkoutPlaying(false);
+      } else if (cmd.action === 'resume') {
+        setWorkoutPlaying(true);
+      } else if (cmd.action === 'replay') {
+        setWorkoutPlaying(true);
+        setWorkoutVersion((v) => v + 1);
+      } else if (cmd.action === 'hide_ui') {
+        setActiveDrawer(null);
+        setRailVisible(false);
+      } else if (cmd.action === 'show_ui') {
+        setRailVisible(true);
+      }
+    },
+    [viewSelection],
+  );
+
   const handleWorkoutStatus = useCallback((status: WorkoutStatus) => {
     setWorkoutStatus((prev) => {
       if (
         prev.active === status.active &&
         prev.finished === status.finished &&
         prev.repCount === status.repCount &&
+        prev.targetReps === status.targetReps &&
+        prev.currentSet === status.currentSet &&
+        prev.targetSets === status.targetSets &&
         prev.phaseKey === status.phaseKey &&
         Math.abs(prev.time - status.time) < 0.08
       ) {
@@ -153,13 +261,15 @@ export function App() {
     });
   }, []);
 
-  // Keyboard shortcut: H toggles side menu, Space toggles workout play/pause
+  // Keyboard shortcut: H toggles full UI rail visibility, Esc closes active drawer, Space toggles workout
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'h' || e.key === 'H') {
-        setSideMenuOpen((prev) => !prev);
+        handleToggleRailVisible();
+      } else if (e.key === 'Escape') {
+        setActiveDrawer(null);
       } else if (e.code === 'Space' && activeWorkout) {
         e.preventDefault();
         setWorkoutPlaying((prev) => !prev);
@@ -167,7 +277,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeWorkout]);
+  }, [activeWorkout, handleToggleRailVisible]);
 
   return (
     <AppErrorBoundary>
@@ -180,12 +290,16 @@ export function App() {
         <SportsViewport
           gender={gender}
           viewSelection={viewSelection}
+          outfitsByAthlete={outfitsByAthlete}
+          drawerOpen={railVisible && activeDrawer !== null}
           controlMode={controlMode}
           activeWorkout={activeWorkout}
           workoutPlaying={workoutPlaying}
           workoutVersion={workoutVersion}
           workoutFollowCam={workoutFollowCam}
           workoutSpeed={workoutSpeed}
+          workoutReps={workoutReps}
+          workoutSets={workoutSets}
           stageBgHex={themeDef.stageBgHex}
           isDarkTheme={themeDef.isDark}
           lang={lang}
@@ -195,71 +309,77 @@ export function App() {
           onWorkoutStatus={handleWorkoutStatus}
         />
 
-        {/* Floating top bar + Collapsible side menu anchored directly below NOUB LAB */}
+        {/* Minimal compact corner chrome (leaves 92%+ of viewport open on desktop and mobile) */}
         <header className="fixed top-0 inset-x-0 z-30 pointer-events-none">
           <PaletteRibbon />
-          <div className="flex items-start justify-between px-3.5 pt-2.5">
-            {/* Corner block: NOUB LAB brand mark + seamless dropdown side menu */}
-            <div className="flex flex-col gap-1.5 pointer-events-auto">
-              <div
-                className="rounded-xl border px-3.5 py-2 shadow-lg flex items-center gap-2.5"
-                style={{
-                  backgroundColor: 'color-mix(in srgb, var(--topbar-bg) 76%, transparent)',
-                  borderColor: 'var(--topbar-border)',
-                  color: 'var(--topbar-text)',
-                }}
-              >
-                <span
-                  className="w-2.5 h-6 rounded-sm shrink-0"
-                  style={{ backgroundColor: '#FACC15' }}
-                  aria-hidden="true"
-                />
-                <div className="leading-tight">
-                  <h1 className="text-sm font-extrabold tracking-tight whitespace-nowrap">
-                    NOUB LAB
-                  </h1>
-                  <p className="text-[10px] opacity-80 whitespace-nowrap">
-                    {isAr
-                      ? 'استوديو التمارين · ١٠ سيدات و١٠ رجال'
-                      : '3D Athletics Studio · 10 Women & 10 Men'}
-                  </p>
-                </div>
-              </div>
-
-              {/* Transparent collapsible side menu panel directly underneath NOUB LAB */}
-              <SideMenuPanel
-                open={sideMenuOpen}
-                onToggleOpen={() => setSideMenuOpen((v) => !v)}
-                lang={lang}
-                gender={gender}
-                onChangeGender={handleChangeGender}
-                viewSelection={viewSelection}
-                onSelectView={setViewSelection}
-                controlMode={controlMode}
-                onChangeControlMode={setControlMode}
-                activeWorkout={activeWorkout}
-                workoutPlaying={workoutPlaying}
-                workoutFollowCam={workoutFollowCam}
-                workoutSpeed={workoutSpeed}
-                workoutStatus={workoutStatus}
-                onStartWorkout={handleStartWorkout}
-                onToggleWorkoutPlay={() => setWorkoutPlaying((prev) => !prev)}
-                onReplayWorkout={handleReplayWorkout}
-                onStopWorkout={handleStopWorkout}
-                onToggleFollowCam={() => setWorkoutFollowCam((prev) => !prev)}
-                onChangeSpeed={handleChangeSpeed}
-                onSelectCameraAngle={handleSelectCameraAngle}
-                onZoom={handleZoom}
+          <div className="flex items-center justify-between px-3 pt-2 sm:px-3.5 sm:pt-2.5">
+            <div
+              className="pointer-events-auto rounded-xl border px-3 py-1.5 sm:px-3.5 sm:py-2 shadow-lg flex items-center gap-2"
+              style={{
+                backgroundColor: 'color-mix(in srgb, var(--topbar-bg) 76%, transparent)',
+                borderColor: 'var(--topbar-border)',
+                color: 'var(--topbar-text)',
+              }}
+            >
+              <span
+                className="w-2 h-5 rounded-sm shrink-0"
+                style={{ backgroundColor: '#FACC15' }}
+                aria-hidden="true"
               />
+              <div className="leading-tight">
+                <h1 className="text-xs sm:text-sm font-extrabold tracking-tight whitespace-nowrap">
+                  NOUB LAB
+                </h1>
+                <p className="hidden sm:block text-[10px] opacity-80 whitespace-nowrap">
+                  {isAr
+                    ? 'استوديو التمارين · ١٠ سيدات و١٠ رجال'
+                    : '3D Athletics Studio · 10 Women & 10 Men'}
+                </p>
+              </div>
             </div>
 
-            {/* Opposite corner: Theme switcher & language toggle */}
-            <div className="pointer-events-auto flex items-center gap-2">
+            <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
               <LanguageToggle lang={lang} onToggle={toggleLang} />
               <ThemeSwitcher theme={theme} lang={lang} onSelectTheme={setTheme} />
             </div>
           </div>
         </header>
+
+        {/* Sleek glowing side icon rail + collapsible contextual drawer */}
+        <SideMenuPanel
+          railVisible={railVisible}
+          onToggleRailVisible={handleToggleRailVisible}
+          activeDrawer={activeDrawer}
+          onSelectDrawer={setActiveDrawer}
+          lang={lang}
+          gender={gender}
+          onChangeGender={handleChangeGender}
+          viewSelection={viewSelection}
+          onSelectView={setViewSelection}
+          outfitsByAthlete={outfitsByAthlete}
+          onChangeOutfit={handleChangeOutfit}
+          onApplyOutfitToAll={handleApplyOutfitToAll}
+          controlMode={controlMode}
+          onChangeControlMode={setControlMode}
+          activeWorkout={activeWorkout}
+          workoutPlaying={workoutPlaying}
+          workoutFollowCam={workoutFollowCam}
+          workoutSpeed={workoutSpeed}
+          workoutReps={workoutReps}
+          workoutSets={workoutSets}
+          workoutStatus={workoutStatus}
+          onStartWorkout={handleStartWorkout}
+          onToggleWorkoutPlay={() => setWorkoutPlaying((prev) => !prev)}
+          onReplayWorkout={handleReplayWorkout}
+          onStopWorkout={handleStopWorkout}
+          onToggleFollowCam={() => setWorkoutFollowCam((prev) => !prev)}
+          onChangeSpeed={handleChangeSpeed}
+          onChangeReps={(r) => setWorkoutReps(clampReps(r))}
+          onChangeSets={(s) => setWorkoutSets(clampSets(s))}
+          onExecuteVoiceCommand={handleExecuteVoiceCommand}
+          onSelectCameraAngle={handleSelectCameraAngle}
+          onZoom={handleZoom}
+        />
       </div>
     </AppErrorBoundary>
   );

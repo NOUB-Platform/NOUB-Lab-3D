@@ -1,17 +1,23 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { createContactShadowTexture, createLabGridTexture } from '../engine/textures';
 import {
   AthleteDesignMeta,
   AthleteId,
   GenderGroup,
+  OutfitId,
   ViewSelection,
   WorkoutId,
   WorkoutStatus,
 } from '../types/sports';
 import { getAthletesByGender, getAthleteSlotTransform } from '../sports/athleteCatalog';
-import { applyYellowTracksuitToAthlete, normalizeAthleteRoot } from './yellowTracksuitMaterial';
+import { DEFAULT_OUTFIT_ID } from '../sports/outfitCatalog';
+import {
+  applyOutfitSystemToAthlete,
+  AthleteOutfitController,
+  normalizeAthleteRoot,
+} from './yellowTracksuitMaterial';
 import { createMixamoWorkoutPlayer, MixamoWorkoutPlayer } from './mixamoWorkoutPlayer';
 
 export interface AthletesSceneOptions {
@@ -19,6 +25,7 @@ export interface AthletesSceneOptions {
   maxAnisotropy: number;
   isSoftwareGl: boolean;
   initialBgHex: string;
+  initialOutfits?: Record<AthleteId, OutfitId>;
   onProgress?: (pct: number) => void;
   onFirstModelReady?: () => void;
   onReady?: () => void;
@@ -30,6 +37,7 @@ interface LoadedAthleteSlot {
   slotGroup: THREE.Group;
   modelRoot: THREE.Object3D;
   player: MixamoWorkoutPlayer;
+  outfitCtrl: AthleteOutfitController;
   pedestalDiscMat: THREE.MeshStandardMaterial;
   pedestalRingMat: THREE.MeshStandardMaterial;
 }
@@ -45,10 +53,13 @@ export interface AthletesSceneHandle {
     workoutPlaying: boolean,
     workoutVersion: number,
     workoutSpeed: number,
+    targetReps?: number,
+    targetSets?: number,
   ) => {
     status: WorkoutStatus;
     followZ: number;
   };
+  applyOutfits: (outfits: Record<AthleteId, OutfitId>) => void;
   applyTheme: (bgHex: string, isDark: boolean) => void;
   dispose: () => void;
 }
@@ -170,9 +181,9 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
 
   const designs = getAthletesByGender(options.gender);
 
-  // Wide matte studio runway floor spanning full 10-athlete crescent lineup
+  // Wide matte studio runway floor spanning full 10-athlete wide crescent lineup
   const gridTex = track(createLabGridTexture(options.maxAnisotropy));
-  gridTex.repeat.set(24, 24);
+  gridTex.repeat.set(30, 30);
   const floorMat = track(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(options.initialBgHex).multiplyScalar(0.95),
@@ -181,7 +192,7 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
       metalness: 0.12,
     }),
   );
-  const floorMesh = new THREE.Mesh(track(new THREE.PlaneGeometry(38, 38)), floorMat);
+  const floorMesh = new THREE.Mesh(track(new THREE.PlaneGeometry(52, 52)), floorMat);
   floorMesh.rotation.x = -Math.PI / 2;
   floorMesh.position.y = -0.038;
   floorMesh.receiveShadow = !options.isSoftwareGl;
@@ -198,106 +209,154 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
   let firstFired = false;
   let currentBgHex = options.initialBgHex;
   let currentIsDark = true;
+  let currentOutfits: Partial<Record<AthleteId, OutfitId>> = options.initialOutfits
+    ? { ...options.initialOutfits }
+    : {};
 
-  const loadOne = (meta: AthleteDesignMeta): Promise<void> =>
+  const isTransientLoadError = (err: unknown): boolean => {
+    const msg = err instanceof Error ? err.message : String(err ?? '');
+    if (/\b404\b|syntaxerror|unexpected token|invalid gltf|corrupt/i.test(msg)) return false;
+    return /502|503|504|500|429|network|failed to fetch|timeout|aborted|bad gateway/i.test(msg);
+  };
+
+  const pendingTimers = new Set<number>();
+  const sleepCancellable = (ms: number): Promise<void> =>
     new Promise((resolve) => {
-      loader.load(
-        meta.modelUrl,
-        (gltf) => {
-          if (disposed) {
-            resolve();
-            return;
-          }
-
-          const slotGroup = new THREE.Group();
-          slotGroup.name = `athlete_slot_${meta.gender}_${meta.id}`;
-          const initT = getAthleteSlotTransform(meta.id, 'all', options.gender);
-          slotGroup.position.set(initT.x, 0, initT.z);
-          slotGroup.rotation.y = initT.yaw;
-
-          const modelRoot = gltf.scene;
-          const landmarks = normalizeAthleteRoot(modelRoot, meta, options.isSoftwareGl);
-          applyYellowTracksuitToAthlete(modelRoot, meta, landmarks, track);
-
-          modelRoot.traverse((obj) => {
-            obj.userData.athleteId = meta.id;
-            if ((obj as THREE.Mesh).isMesh) {
-              const m = obj as THREE.Mesh;
-              track(m.geometry);
-            }
-          });
-
-          const hitProxy = new THREE.Mesh(
-            track(new THREE.CylinderGeometry(0.28, 0.28, landmarks.height, 12)),
-            track(
-              new THREE.MeshBasicMaterial({
-                transparent: true,
-                opacity: 0,
-                depthWrite: false,
-              }),
-            ),
-          );
-          hitProxy.position.y = landmarks.height * 0.5;
-          hitProxy.userData.athleteId = meta.id;
-          slotGroup.add(hitProxy);
-          pickTargets.push(hitProxy);
-
-          const player = createMixamoWorkoutPlayer(
-            modelRoot,
-            meta.family,
-            meta.gender,
-            gltf.animations,
-            track,
-          );
-          slotGroup.add(modelRoot);
-          slotGroup.add(player.propsGroup);
-
-          const ped = buildNumberedPedestal(
-            meta.id,
-            contactShadowTex,
-            options.maxAnisotropy,
-            options.isSoftwareGl,
-            track,
-          );
-          const bgCol = new THREE.Color(currentBgHex);
-          ped.discMat.color.copy(bgCol).lerp(new THREE.Color(0xffffff), currentIsDark ? 0.14 : 0.09);
-          ped.ringMat.color.set(currentIsDark ? 0xe5b94c : 0xd9a441);
-
-          slotGroup.add(ped.group);
-          group.add(slotGroup);
-
-          slots.set(meta.id, {
-            meta,
-            slotGroup,
-            modelRoot,
-            player,
-            pedestalDiscMat: ped.discMat,
-            pedestalRingMat: ped.ringMat,
-          });
-
-          loadedCount += 1;
-          options.onProgress?.(Math.round((loadedCount / designs.length) * 100));
-          if (!firstFired) {
-            firstFired = true;
-            options.onFirstModelReady?.();
-          }
-          resolve();
-        },
-        undefined,
-        (err) => {
-          console.error(`Failed loading athlete ${meta.gender} ${meta.id}:`, err);
-          loadedCount += 1;
-          options.onProgress?.(Math.round((loadedCount / designs.length) * 100));
-          resolve();
-        },
-      );
+      if (disposed) {
+        resolve();
+        return;
+      }
+      const id = window.setTimeout(() => {
+        pendingTimers.delete(id);
+        resolve();
+      }, ms);
+      pendingTimers.add(id);
     });
 
-  // Progressive staggered loader (batches of 3 so screen stays silky smooth while all 10 appear)
+  const loadGltfOnce = (url: string): Promise<GLTF> =>
+    new Promise((resolve, reject) => {
+      loader.load(url, resolve, undefined, reject);
+    });
+
+  const loadGltfWithRetry = async (url: string): Promise<GLTF | null> => {
+    const delays = [400, 1000, 2000];
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      if (disposed) return null;
+      try {
+        return await loadGltfOnce(url);
+      } catch (err) {
+        lastErr = err;
+        if (disposed) return null;
+        if (attempt < delays.length && isTransientLoadError(err)) {
+          await sleepCancellable(delays[attempt]);
+          continue;
+        }
+        break;
+      }
+    }
+    throw lastErr;
+  };
+
+  const loadOne = async (meta: AthleteDesignMeta): Promise<void> => {
+    try {
+      const gltf = await loadGltfWithRetry(meta.modelUrl);
+      if (!gltf || disposed) return;
+
+      const slotGroup = new THREE.Group();
+      slotGroup.name = `athlete_slot_${meta.gender}_${meta.id}`;
+      const initT = getAthleteSlotTransform(meta.id, 'all', options.gender);
+      slotGroup.position.set(initT.x, 0, initT.z);
+      slotGroup.rotation.y = initT.yaw;
+
+      const modelRoot = gltf.scene;
+      const landmarks = normalizeAthleteRoot(modelRoot, meta, options.isSoftwareGl);
+      const initOutfit = currentOutfits[meta.id] ?? DEFAULT_OUTFIT_ID;
+      const outfitCtrl = applyOutfitSystemToAthlete(
+        modelRoot,
+        meta,
+        landmarks,
+        initOutfit,
+        track,
+      );
+
+      modelRoot.traverse((obj) => {
+        obj.userData.athleteId = meta.id;
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          track(m.geometry);
+        }
+      });
+
+      const hitProxy = new THREE.Mesh(
+        track(new THREE.CylinderGeometry(0.28, 0.28, landmarks.height, 12)),
+        track(
+          new THREE.MeshBasicMaterial({
+            transparent: true,
+            opacity: 0,
+            depthWrite: false,
+          }),
+        ),
+      );
+      hitProxy.position.y = landmarks.height * 0.5;
+      hitProxy.userData.athleteId = meta.id;
+      slotGroup.add(hitProxy);
+      pickTargets.push(hitProxy);
+
+      const player = createMixamoWorkoutPlayer(
+        modelRoot,
+        meta.family,
+        meta.gender,
+        gltf.animations,
+        track,
+      );
+      slotGroup.add(modelRoot);
+      slotGroup.add(player.propsGroup);
+
+      const ped = buildNumberedPedestal(
+        meta.id,
+        contactShadowTex,
+        options.maxAnisotropy,
+        options.isSoftwareGl,
+        track,
+      );
+      const bgCol = new THREE.Color(currentBgHex);
+      ped.discMat.color.copy(bgCol).lerp(new THREE.Color(0xffffff), currentIsDark ? 0.14 : 0.09);
+      ped.ringMat.color.set(currentIsDark ? 0xe5b94c : 0xd9a441);
+
+      slotGroup.add(ped.group);
+      group.add(slotGroup);
+
+      slots.set(meta.id, {
+        meta,
+        slotGroup,
+        modelRoot,
+        player,
+        outfitCtrl,
+        pedestalDiscMat: ped.discMat,
+        pedestalRingMat: ped.ringMat,
+      });
+
+      loadedCount += 1;
+      options.onProgress?.(Math.round((loadedCount / designs.length) * 100));
+      if (!firstFired) {
+        firstFired = true;
+        options.onFirstModelReady?.();
+      }
+    } catch (err) {
+      if (!disposed) {
+        console.error(`Failed loading athlete ${meta.gender} ${meta.id}:`, err);
+        loadedCount += 1;
+        options.onProgress?.(Math.round((loadedCount / designs.length) * 100));
+      }
+    }
+  };
+
+  // Progressive staggered loader (batches of 2 with retry so proxy/network stays smooth)
   (async () => {
     try {
       const queue = [...designs];
-      const workerCount = 3;
+      const workerCount = 2;
       const runWorker = async () => {
         while (queue.length > 0 && !disposed) {
           const next = queue.shift();
@@ -326,6 +385,9 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
     time: 0,
     duration: 1,
     repCount: 0,
+    targetReps: 3,
+    currentSet: 1,
+    targetSets: 1,
     phaseKey: 'idle',
   };
 
@@ -337,8 +399,10 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
     workoutPlaying: boolean,
     workoutVersion: number,
     workoutSpeed: number,
+    targetReps = 3,
+    targetSets = 1,
   ) => {
-    let primaryStatus: WorkoutStatus = idleStatus;
+    let primaryStatus: WorkoutStatus = { ...idleStatus, targetReps, targetSets };
     let followZ = 0;
 
     for (const meta of designs) {
@@ -350,7 +414,7 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
 
       if (!t.visible) {
         if (workoutId) {
-          slot.player.update(0, elapsed, null, false, workoutVersion, meta.index * 0.43);
+          slot.player.update(0, elapsed, null, false, workoutVersion, meta.index * 0.43, targetReps, targetSets);
         }
         continue;
       }
@@ -367,6 +431,8 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
         workoutPlaying,
         workoutVersion,
         meta.index * 0.47,
+        targetReps,
+        targetSets,
       );
 
       if (viewSelection === meta.id || (viewSelection === 'all' && meta.index === 0)) {
@@ -376,6 +442,14 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
     }
 
     return { status: primaryStatus, followZ };
+  };
+
+  const applyOutfits = (outfits: Record<AthleteId, OutfitId>) => {
+    currentOutfits = { ...outfits };
+    for (const [id, slot] of slots.entries()) {
+      const next = outfits[id] ?? DEFAULT_OUTFIT_ID;
+      slot.outfitCtrl.setOutfit(next);
+    }
   };
 
   const applyTheme = (bgHex: string, isDark: boolean) => {
@@ -393,6 +467,10 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
 
   const dispose = () => {
     disposed = true;
+    for (const tid of pendingTimers) {
+      window.clearTimeout(tid);
+    }
+    pendingTimers.clear();
     for (const slot of slots.values()) {
       slot.player.dispose();
     }
@@ -406,5 +484,5 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
     }
   };
 
-  return { group, pickTargets, update, applyTheme, dispose };
+  return { group, pickTargets, update, applyOutfits, applyTheme, dispose };
 }

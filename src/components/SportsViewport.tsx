@@ -8,6 +8,7 @@ import {
   CameraAngleId,
   ControlMode,
   GenderGroup,
+  OutfitId,
   ViewSelection,
   WorkoutId,
   WorkoutStatus,
@@ -27,12 +28,16 @@ export interface ZoomRequest {
 interface SportsViewportProps {
   gender: GenderGroup;
   viewSelection: ViewSelection;
+  outfitsByAthlete: Record<AthleteId, OutfitId>;
+  drawerOpen: boolean;
   controlMode: ControlMode;
   activeWorkout: WorkoutId | null;
   workoutPlaying: boolean;
   workoutVersion: number;
   workoutFollowCam: boolean;
   workoutSpeed: number;
+  workoutReps: number;
+  workoutSets: number;
   stageBgHex: string;
   isDarkTheme: boolean;
   lang: 'ar' | 'en';
@@ -62,12 +67,16 @@ function detectSoftwareGl(gl: WebGLRenderingContext | WebGL2RenderingContext): b
 export const SportsViewport: React.FC<SportsViewportProps> = ({
   gender,
   viewSelection,
+  outfitsByAthlete,
+  drawerOpen,
   controlMode,
   activeWorkout,
   workoutPlaying,
   workoutVersion,
   workoutFollowCam,
   workoutSpeed,
+  workoutReps,
+  workoutSets,
   stageBgHex,
   isDarkTheme,
   lang,
@@ -85,12 +94,16 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
   const propsRef = useRef({
     gender,
     viewSelection,
+    outfitsByAthlete,
+    drawerOpen,
     controlMode,
     activeWorkout,
     workoutPlaying,
     workoutVersion,
     workoutFollowCam,
     workoutSpeed,
+    workoutReps,
+    workoutSets,
     stageBgHex,
     isDarkTheme,
     lang,
@@ -101,12 +114,16 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
   propsRef.current = {
     gender,
     viewSelection,
+    outfitsByAthlete,
+    drawerOpen,
     controlMode,
     activeWorkout,
     workoutPlaying,
     workoutVersion,
     workoutFollowCam,
     workoutSpeed,
+    workoutReps,
+    workoutSets,
     stageBgHex,
     isDarkTheme,
     lang,
@@ -140,6 +157,11 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
     }
     athletesRef.current?.applyTheme(stageBgHex, isDarkTheme);
   }, [stageBgHex, isDarkTheme]);
+
+  // Sync outfit updates immediately without reloading GLBs
+  useEffect(() => {
+    athletesRef.current?.applyOutfits(outfitsByAthlete);
+  }, [outfitsByAthlete]);
 
   // Swap Female (10) <-> Male (10) only when gender actually toggles after mount
   useEffect(() => {
@@ -175,24 +197,48 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
     }
   }, [controlMode]);
 
+  const getCurrentAspect = () => {
+    const el = hostRef.current;
+    if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+      return el.clientWidth / el.clientHeight;
+    }
+    return typeof window !== 'undefined' && window.innerHeight > 0
+      ? window.innerWidth / window.innerHeight
+      : 16 / 9;
+  };
+
   // Handle explicit camera angle requests
   useEffect(() => {
     if (!cameraRequest) return;
-    const goal = resolveCameraGoal(cameraRequest.angle, viewSelection, lang, gender);
+    const goal = resolveCameraGoal(
+      cameraRequest.angle,
+      viewSelection,
+      lang,
+      gender,
+      getCurrentAspect(),
+      drawerOpen,
+    );
     camGoalRef.current = {
       pos: new THREE.Vector3(...goal.pos),
       target: new THREE.Vector3(...goal.target),
     };
-  }, [cameraRequest, viewSelection, lang, gender]);
+  }, [cameraRequest, viewSelection, lang, gender, drawerOpen]);
 
   // Smoothly reframe when switching between all 10, solo athlete, gender, or RTL/LTR
   useEffect(() => {
-    const goal = resolveCameraGoal('front', viewSelection, lang, gender);
+    const goal = resolveCameraGoal(
+      'front',
+      viewSelection,
+      lang,
+      gender,
+      getCurrentAspect(),
+      drawerOpen,
+    );
     camGoalRef.current = {
       pos: new THREE.Vector3(...goal.pos),
       target: new THREE.Vector3(...goal.target),
     };
-  }, [viewSelection, lang, gender]);
+  }, [viewSelection, lang, gender, drawerOpen]);
 
   // Handle zoom +/- requests
   useEffect(() => {
@@ -202,7 +248,7 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
     if (!cam || !controls) return;
     const offset = cam.position.clone().sub(controls.target);
     const factor = zoomRequest.direction === 'in' ? 0.78 : 1.26;
-    const nextDist = THREE.MathUtils.clamp(offset.length() * factor, 0.8, 12.5);
+    const nextDist = THREE.MathUtils.clamp(offset.length() * factor, 0.8, 30.0);
     offset.setLength(nextDist);
     camGoalRef.current = {
       pos: controls.target.clone().add(offset),
@@ -256,9 +302,11 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
         maxAnisotropy,
         isSoftwareGl,
         initialBgHex: propsRef.current.stageBgHex,
+        initialOutfits: propsRef.current.outfitsByAthlete,
         onProgress: (pct) => setLoadPct(pct),
         onReady: () => {
           nextAthletes.applyTheme(propsRef.current.stageBgHex, propsRef.current.isDarkTheme);
+          nextAthletes.applyOutfits(propsRef.current.outfitsByAthlete);
           setIsLoaded(true);
           propsRef.current.onReady?.();
         },
@@ -289,9 +337,9 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(1024, 1024);
       keyLight.shadow.camera.near = 0.5;
-      keyLight.shadow.camera.far = 20;
-      keyLight.shadow.camera.left = -5.5;
-      keyLight.shadow.camera.right = 5.5;
+      keyLight.shadow.camera.far = 26;
+      keyLight.shadow.camera.left = -7.5;
+      keyLight.shadow.camera.right = 7.5;
       keyLight.shadow.camera.top = 3.5;
       keyLight.shadow.camera.bottom = -1.5;
       keyLight.shadow.bias = -0.0006;
@@ -307,27 +355,25 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
     rimLight.position.set(0.4, 3.4, -4.6);
     scene.add(rimLight);
 
-    const camera = new THREE.PerspectiveCamera(
-      36,
-      (container.clientWidth || 800) / (container.clientHeight || 600),
-      0.08,
-      60,
-    );
+    const initAspect = (container.clientWidth || 800) / (container.clientHeight || 600);
+    const camera = new THREE.PerspectiveCamera(36, initAspect, 0.08, 70);
     const startGoal = resolveCameraGoal(
       'front',
       propsRef.current.viewSelection,
       propsRef.current.lang,
       propsRef.current.gender,
+      initAspect,
+      propsRef.current.drawerOpen,
     );
     camera.position.set(...startGoal.pos);
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
+    controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.08;
     controls.target.set(...startGoal.target);
     controls.minDistance = 0.8;
-    controls.maxDistance = 12.5;
+    controls.maxDistance = 30.0;
     controls.maxPolarAngle = Math.PI * 0.495;
     controls.update();
     controlsRef.current = controls;
@@ -385,9 +431,25 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
       const w = container.clientWidth;
       const h = container.clientHeight;
       if (w <= 0 || h <= 0) return;
-      camera.aspect = w / h;
+      const nextAspect = w / h;
+      const aspectChanged = Math.abs(camera.aspect - nextAspect) > 0.04;
+      camera.aspect = nextAspect;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      if (aspectChanged) {
+        const goal = resolveCameraGoal(
+          'front',
+          propsRef.current.viewSelection,
+          propsRef.current.lang,
+          propsRef.current.gender,
+          nextAspect,
+          propsRef.current.drawerOpen,
+        );
+        camGoalRef.current = null;
+        camera.position.set(...goal.pos);
+        controls.target.set(...goal.target);
+        controls.update();
+      }
       renderer.render(scene, camera);
     });
     ro.observe(container);
@@ -453,6 +515,8 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
             p.workoutPlaying,
             p.workoutVersion,
             p.workoutSpeed,
+            p.workoutReps,
+            p.workoutSets,
           )
         : {
             status: {
@@ -461,13 +525,24 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
               time: 0,
               duration: 1,
               repCount: 0,
+              targetReps: p.workoutReps,
+              currentSet: 1,
+              targetSets: p.workoutSets,
               phaseKey: 'idle' as const,
             },
             followZ: 0,
           };
 
       if (status.active && !prevWorkoutActive && p.viewSelection !== 'all') {
-        const workoutGoal = resolveCameraGoal('three_quarter', p.viewSelection, p.lang, p.gender);
+        const aspect = (container.clientWidth || 800) / (container.clientHeight || 600);
+        const workoutGoal = resolveCameraGoal(
+          'three_quarter',
+          p.viewSelection,
+          p.lang,
+          p.gender,
+          aspect,
+          p.drawerOpen,
+        );
         camGoalRef.current = {
           pos: new THREE.Vector3(
             workoutGoal.pos[0] * 1.12,
@@ -589,7 +664,14 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
             <div className="text-sm font-bold mb-1">
               {lang === 'ar' ? 'تعذر تحميل النماذج ثلاثية الأبعاد' : 'Could not load 3D models'}
             </div>
-            <div className="text-xs opacity-80">{loadError}</div>
+            <div className="text-xs opacity-80 mb-3">{loadError}</div>
+            <button
+              type="button"
+              onClick={() => swapGenderRef.current?.(gender)}
+              className="px-4 py-1.5 rounded-lg bg-amber-400 text-slate-950 text-xs font-extrabold hover:bg-amber-300 transition-colors cursor-pointer"
+            >
+              {lang === 'ar' ? 'إعادة المحاولة' : 'Retry'}
+            </button>
           </div>
         </div>
       )}

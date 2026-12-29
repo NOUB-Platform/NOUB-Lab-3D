@@ -55,6 +55,11 @@ describe('Athlete Catalog (Women and Men)', () => {
         femalePositions[i + 1].x > femalePositions[i].x,
         'Athletes should be sorted from left to right',
       );
+      const dist = Math.hypot(
+        femalePositions[i + 1].x - femalePositions[i].x,
+        femalePositions[i + 1].z - femalePositions[i].z,
+      );
+      assert.ok(dist >= 0.95, `Expected pedestal spacing >= 0.95m, got ${dist.toFixed(3)}m`);
       assert.ok(femalePositions[i].visible);
     }
 

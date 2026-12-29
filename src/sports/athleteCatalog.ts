@@ -349,13 +349,13 @@ export function getAthleteSlotTransform(
   }
 
   if (viewSelection === 'all') {
-    // Elegant crescent curve lineup spanning 10 podiums centered around origin
-    const spacing = 0.60;
+    // Wide crescent curve lineup spanning 10 podiums (0.76m diameter each) with ~0.28m clear gap
+    const spacing = 1.04;
     const offsetFromCenter = meta.index - 4.5;
     const x = offsetFromCenter * spacing;
-    const crescentDepth = Math.pow(offsetFromCenter / 4.5, 2) * 0.40;
+    const crescentDepth = Math.pow(offsetFromCenter / 4.5, 2) * 0.62;
     const z = crescentDepth;
-    const yaw = -offsetFromCenter * 0.055;
+    const yaw = -offsetFromCenter * 0.06;
     return { x, z, yaw, visible: true };
   }
 

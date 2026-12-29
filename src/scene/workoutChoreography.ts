@@ -6,20 +6,49 @@ import {
 } from './humanSkeletonRig';
 import { WorkoutId } from '../types/sports';
 
+export const WORKOUT_STATION = {
+  walkEndZ: 0.88,
+  barbellZ: 1.30,
+  barbellGripHalfX: 0.21,
+  barbellRestHeight: 0.21, // Shaft Y above floor on raised bumper cradles
+  dumbbellZ: 1.28,
+  dumbbellHalfX: 0.25,
+  dumbbellRestHeight: 0.145, // Handle Y above floor on raised cradles
+  stepMarks: [0.29, 0.59, 0.88] as const,
+};
+
+export interface WorkoutTiming {
+  walkInEnd: number;
+  gripTouchStart: number;
+  gripLock: number;
+  standReady: number;
+  repsEnd: number;
+  repDuration: number;
+  putdownTouch: number;
+  putdownRelease: number;
+  standAfterPutdown: number;
+  walkBackEnd: number;
+}
+
 export interface WorkoutLiveState {
   active: boolean;
   finished: boolean;
   time: number;
   duration: number;
-  repCount: number; // 0..3
+  repCount: number;
+  targetReps: number;
+  currentSet: number;
+  targetSets: number;
   phaseAr: string;
   phaseKey: 'idle' | 'walk_in' | 'pickup' | 'rep' | 'putdown' | 'walk_back' | 'done';
-  // Live physiological EMG / pump intensities (0..1) fed to muscleMat shader
+  // Live IK blend weights (0..1) so real athlete palms physically lock onto the bar/dumbbells before lift
+  gripIkBlend: number;
+  // Live physiological EMG / pump intensities (0..1)
   bicepsPump: number;
   chestTricepsPump: number;
   legCorePump: number;
-  // Current hip world-meter offset inside modelGroup (for smooth camera follow)
   hipsBodyM: THREE.Vector3;
+  weightsHeld: boolean;
 }
 
 export interface WorkoutBundle {
@@ -31,15 +60,15 @@ export interface WorkoutBundle {
   rightDumbbell: THREE.Group;
   dumbbellCradleGroup: THREE.Group;
   mixer: THREE.AnimationMixer;
-  actions: Record<WorkoutId, THREE.AnimationAction>;
-  clips: Record<WorkoutId, THREE.AnimationClip>;
   materials: THREE.Material[];
+  getTiming: () => WorkoutTiming;
   update: (
     dt: number,
     workoutId: WorkoutId | null,
     playing: boolean,
     version: number,
-    showOnlyFloor?: boolean,
+    targetReps?: number,
+    targetSets?: number,
   ) => WorkoutLiveState;
   setFloorOffsetY: (baseFloorY: number) => void;
   resetPose: () => void;
@@ -50,11 +79,8 @@ const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _quat = new THREE.Quaternion();
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
-const _vMid = new THREE.Vector3();
-const _dir = new THREE.Vector3();
-const _xAxis = new THREE.Vector3(1, 0, 0);
 const _hipsTmp = new THREE.Vector3();
-const _gripAlignY = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+const _footWorld = new THREE.Vector3();
 
 interface PoseSpec {
   hipsOffset?: [number, number, number];
@@ -108,234 +134,329 @@ function buildClipFromPoses(
 }
 
 /**
- * Shared 2-step walk-in / walk-back segments so feet, knees, hips, and arm swing look natural.
+ * Crisp 3-step forward walk advancing straight along +Z (0.00 -> 0.34 -> 0.68 -> 1.00m).
+ * Alternating left -> right -> left stride cycles with natural knee bend, foot roll & arm swing.
  */
-function makeWalkInFrames(startZ = 0, step1Z = 0.44, step2Z = 0.90): Array<{ t: number; pose: PoseSpec }> {
+function makeThreeStepWalkInFrames(
+  startZ = 0,
+  step1Z: number = WORKOUT_STATION.stepMarks[0],
+  step2Z: number = WORKOUT_STATION.stepMarks[1],
+  step3Z: number = WORKOUT_STATION.stepMarks[2],
+): Array<{ t: number; pose: PoseSpec }> {
+  const L_ARM_DROP = -0.44;
+  const R_ARM_DROP = 0.44;
   return [
-    { t: 0.0, pose: { hipsOffset: [0, 0, startZ] } },
     {
-      t: 0.35,
+      t: 0.0,
       pose: {
-        hipsOffset: [0.015, 0.012, startZ + 0.14],
-        hipsRot: [0.03, 0.04, -0.02],
+        hipsOffset: [0, 0, startZ],
         bones: {
-          Spine: [0.04, -0.04, 0],
-          Chest: [0.04, -0.06, 0],
+          LeftShoulder: [0, 0, L_ARM_DROP],
+          RightShoulder: [0, 0, R_ARM_DROP],
+          LeftForeArm: [-0.08, 0, 0],
+          RightForeArm: [-0.08, 0, 0],
+        },
+      },
+    },
+    // Step 1: Left foot leads forward
+    {
+      t: 0.36,
+      pose: {
+        hipsOffset: [0.012, 0.012, startZ + 0.16],
+        hipsRot: [0.03, 0.04, -0.015],
+        bones: {
+          Spine: [0.03, -0.03, 0],
+          Chest: [0.03, -0.05, 0],
           LeftUpLeg: [-0.46, 0, 0],
-          LeftLeg: [0.62, 0, 0],
-          LeftFoot: [-0.14, 0, 0],
+          LeftLeg: [0.58, 0, 0],
+          LeftFoot: [-0.12, 0, 0],
           RightUpLeg: [0.22, 0, 0],
-          RightLeg: [0.14, 0, 0],
-          RightFoot: [0.18, 0, 0],
-          RightShoulder: [-0.26, 0, 0.08],
-          RightForeArm: [-0.25, 0, 0],
-          LeftShoulder: [0.20, 0, -0.08],
-          LeftForeArm: [-0.15, 0, 0],
-        },
-      },
-    },
-    {
-      t: 0.78,
-      pose: {
-        hipsOffset: [-0.01, -0.015, step1Z],
-        hipsRot: [0.03, 0.02, 0.01],
-        bones: {
-          Spine: [0.04, -0.02, 0],
-          LeftUpLeg: [-0.24, 0, 0],
-          LeftLeg: [0.20, 0, 0],
-          LeftFoot: [0.04, 0, 0],
-          RightUpLeg: [0.26, 0, 0],
-          RightLeg: [0.34, 0, 0],
-          RightFoot: [0.22, 0, 0],
-          RightToeBase: [-0.22, 0, 0],
-          RightShoulder: [-0.18, 0, 0.08],
+          RightLeg: [0.16, 0, 0],
+          RightFoot: [0.16, 0, 0],
+          RightShoulder: [-0.26, 0, R_ARM_DROP],
           RightForeArm: [-0.22, 0, 0],
-          LeftShoulder: [0.14, 0, -0.08],
+          LeftShoulder: [0.20, 0, L_ARM_DROP],
+          LeftForeArm: [-0.14, 0, 0],
         },
       },
     },
     {
-      t: 1.25,
+      t: 0.72,
       pose: {
-        hipsOffset: [-0.015, 0.012, step1Z + 0.22],
-        hipsRot: [0.03, -0.04, 0.02],
+        hipsOffset: [-0.01, -0.012, step1Z],
+        hipsRot: [0.025, 0.02, 0.01],
         bones: {
-          Spine: [0.04, 0.04, 0],
-          Chest: [0.04, 0.06, 0],
+          Spine: [0.03, -0.02, 0],
+          LeftUpLeg: [-0.20, 0, 0],
+          LeftLeg: [0.18, 0, 0],
+          LeftFoot: [0.02, 0, 0],
+          RightUpLeg: [0.22, 0, 0],
+          RightLeg: [0.28, 0, 0],
+          RightFoot: [0.18, 0, 0],
+          RightShoulder: [-0.16, 0, R_ARM_DROP],
+          LeftShoulder: [0.12, 0, L_ARM_DROP],
+        },
+      },
+    },
+    // Step 2: Right foot swings through
+    {
+      t: 1.12,
+      pose: {
+        hipsOffset: [-0.012, 0.012, step1Z + 0.17],
+        hipsRot: [0.03, -0.04, 0.015],
+        bones: {
+          Spine: [0.03, 0.03, 0],
+          Chest: [0.03, 0.05, 0],
           RightUpLeg: [-0.46, 0, 0],
-          RightLeg: [0.62, 0, 0],
-          RightFoot: [-0.14, 0, 0],
+          RightLeg: [0.58, 0, 0],
+          RightFoot: [-0.12, 0, 0],
           LeftUpLeg: [0.22, 0, 0],
-          LeftLeg: [0.14, 0, 0],
+          LeftLeg: [0.16, 0, 0],
+          LeftFoot: [0.16, 0, 0],
+          LeftShoulder: [-0.26, 0, L_ARM_DROP],
+          LeftForeArm: [-0.22, 0, 0],
+          RightShoulder: [0.20, 0, R_ARM_DROP],
+          RightForeArm: [-0.14, 0, 0],
+        },
+      },
+    },
+    {
+      t: 1.48,
+      pose: {
+        hipsOffset: [0.01, -0.012, step2Z],
+        hipsRot: [0.025, -0.02, -0.01],
+        bones: {
+          Spine: [0.03, 0.02, 0],
+          RightUpLeg: [-0.20, 0, 0],
+          RightLeg: [0.18, 0, 0],
+          RightFoot: [0.02, 0, 0],
+          LeftUpLeg: [0.22, 0, 0],
+          LeftLeg: [0.28, 0, 0],
           LeftFoot: [0.18, 0, 0],
-          LeftShoulder: [-0.26, 0, -0.08],
-          LeftForeArm: [-0.25, 0, 0],
-          RightShoulder: [0.20, 0, 0.08],
-          RightForeArm: [-0.15, 0, 0],
+          LeftShoulder: [-0.16, 0, L_ARM_DROP],
+          RightShoulder: [0.12, 0, R_ARM_DROP],
+        },
+      },
+    },
+    // Step 3: Left foot finishes final step, bringing feet planted evenly at step3Z
+    {
+      t: 1.88,
+      pose: {
+        hipsOffset: [0.01, 0.01, step2Z + 0.16],
+        hipsRot: [0.025, 0.03, -0.012],
+        bones: {
+          Spine: [0.03, -0.02, 0],
+          LeftUpLeg: [-0.40, 0, 0],
+          LeftLeg: [0.50, 0, 0],
+          LeftFoot: [-0.10, 0, 0],
+          RightUpLeg: [0.16, 0, 0],
+          RightLeg: [0.14, 0, 0],
+          RightFoot: [0.14, 0, 0],
+          RightShoulder: [-0.20, 0, R_ARM_DROP],
+          LeftShoulder: [0.16, 0, L_ARM_DROP],
         },
       },
     },
     {
-      t: 1.72,
+      t: 2.22,
       pose: {
-        hipsOffset: [0, -0.015, step2Z - 0.04],
-        hipsRot: [0.02, 0, 0],
+        hipsOffset: [0, -0.01, step3Z - 0.02],
+        hipsRot: [0.015, 0, 0],
         bones: {
-          Spine: [0.03, 0, 0],
-          LeftUpLeg: [-0.12, 0, 0],
-          LeftLeg: [0.20, 0, 0],
-          RightUpLeg: [-0.14, 0, 0],
-          RightLeg: [0.22, 0, 0],
-          LeftShoulder: [-0.08, 0, -0.08],
-          RightShoulder: [-0.08, 0, 0.08],
+          LeftUpLeg: [-0.10, 0, 0],
+          LeftLeg: [0.16, 0, 0],
+          RightUpLeg: [-0.10, 0, 0],
+          RightLeg: [0.16, 0, 0],
+          LeftShoulder: [-0.05, 0, L_ARM_DROP],
+          RightShoulder: [-0.05, 0, R_ARM_DROP],
         },
       },
     },
     {
-      t: 2.05,
+      t: 2.45,
       pose: {
-        hipsOffset: [0, 0, step2Z],
+        hipsOffset: [0, 0, step3Z],
         bones: {
-          LeftShoulder: [0, 0, -0.08],
-          RightShoulder: [0, 0, 0.08],
+          LeftShoulder: [0, 0, L_ARM_DROP],
+          RightShoulder: [0, 0, R_ARM_DROP],
         },
       },
     },
   ];
 }
 
-function makeWalkBackFrames(tStart: number, fromZ = 0.90): Array<{ t: number; pose: PoseSpec }> {
+/**
+ * Turn around 180°, walk 3 crisp steps straight back to pedestal (1.00 -> 0.68 -> 0.34 -> 0.00m),
+ * and turn back smoothly to face the camera.
+ */
+function makeThreeStepWalkBackFrames(
+  tStart: number,
+  fromZ = WORKOUT_STATION.walkEndZ,
+): Array<{ t: number; pose: PoseSpec }> {
+  const L_ARM_DROP = -0.44;
+  const R_ARM_DROP = 0.44;
   return [
     {
-      t: tStart + 0.45,
+      t: tStart + 0.40,
       pose: {
         hipsOffset: [0, -0.01, fromZ],
-        hipsRot: [0, Math.PI * 0.65, 0],
+        hipsRot: [0, Math.PI * 0.55, 0],
         bones: {
-          LeftUpLeg: [-0.18, 0, 0],
-          LeftLeg: [0.28, 0, 0],
+          LeftUpLeg: [-0.16, 0, 0],
+          LeftLeg: [0.24, 0, 0],
           RightUpLeg: [-0.08, 0, 0],
-          RightLeg: [0.16, 0, 0],
-          LeftShoulder: [0, 0, -0.08],
-          RightShoulder: [0, 0, 0.08],
+          RightLeg: [0.14, 0, 0],
+          LeftShoulder: [0, 0, L_ARM_DROP],
+          RightShoulder: [0, 0, R_ARM_DROP],
         },
       },
     },
     {
-      t: tStart + 0.80,
+      t: tStart + 0.78,
       pose: {
-        hipsOffset: [0, 0, fromZ - 0.05],
+        hipsOffset: [0, 0, fromZ - 0.02],
         hipsRot: [0.02, Math.PI, 0],
         bones: {
-          LeftShoulder: [0, 0, -0.08],
-          RightShoulder: [0, 0, 0.08],
+          LeftShoulder: [0, 0, L_ARM_DROP],
+          RightShoulder: [0, 0, R_ARM_DROP],
         },
       },
     },
+    // Step 1 back
     {
-      t: tStart + 1.25,
+      t: tStart + 1.18,
       pose: {
-        hipsOffset: [0.015, 0.012, fromZ * 0.55],
-        hipsRot: [0.03, Math.PI + 0.04, -0.02],
+        hipsOffset: [0.012, 0.012, fromZ * 0.72],
+        hipsRot: [0.03, Math.PI + 0.04, -0.015],
         bones: {
-          Chest: [0.04, -0.06, 0],
-          LeftUpLeg: [-0.46, 0, 0],
-          LeftLeg: [0.60, 0, 0],
-          LeftFoot: [-0.14, 0, 0],
+          Chest: [0.03, -0.05, 0],
+          LeftUpLeg: [-0.44, 0, 0],
+          LeftLeg: [0.56, 0, 0],
+          LeftFoot: [-0.12, 0, 0],
           RightUpLeg: [0.20, 0, 0],
           RightLeg: [0.14, 0, 0],
-          RightShoulder: [-0.24, 0, 0.08],
-          LeftShoulder: [0.18, 0, -0.08],
+          RightShoulder: [-0.22, 0, R_ARM_DROP],
+          LeftShoulder: [0.18, 0, L_ARM_DROP],
         },
       },
     },
+    // Step 2 back
     {
-      t: tStart + 1.78,
+      t: tStart + 1.62,
       pose: {
-        hipsOffset: [-0.015, 0.012, fromZ * 0.16],
-        hipsRot: [0.03, Math.PI - 0.04, 0.02],
+        hipsOffset: [-0.012, 0.012, fromZ * 0.42],
+        hipsRot: [0.03, Math.PI - 0.04, 0.015],
         bones: {
-          Chest: [0.04, 0.06, 0],
-          RightUpLeg: [-0.46, 0, 0],
-          RightLeg: [0.60, 0, 0],
-          RightFoot: [-0.14, 0, 0],
+          Chest: [0.03, 0.05, 0],
+          RightUpLeg: [-0.44, 0, 0],
+          RightLeg: [0.56, 0, 0],
+          RightFoot: [-0.12, 0, 0],
           LeftUpLeg: [0.20, 0, 0],
           LeftLeg: [0.14, 0, 0],
-          LeftShoulder: [-0.24, 0, -0.08],
-          RightShoulder: [0.18, 0, 0.08],
+          LeftShoulder: [-0.22, 0, L_ARM_DROP],
+          RightShoulder: [0.18, 0, R_ARM_DROP],
+        },
+      },
+    },
+    // Step 3 back onto pedestal
+    {
+      t: tStart + 2.04,
+      pose: {
+        hipsOffset: [0.01, 0.01, fromZ * 0.14],
+        hipsRot: [0.025, Math.PI + 0.02, -0.01],
+        bones: {
+          LeftUpLeg: [-0.36, 0, 0],
+          LeftLeg: [0.46, 0, 0],
+          RightUpLeg: [0.12, 0, 0],
+          RightLeg: [0.12, 0, 0],
+          RightShoulder: [-0.18, 0, R_ARM_DROP],
+          LeftShoulder: [0.14, 0, L_ARM_DROP],
         },
       },
     },
     {
-      t: tStart + 2.18,
+      t: tStart + 2.40,
       pose: {
-        hipsOffset: [0, -0.01, 0.02],
+        hipsOffset: [0, -0.01, 0.01],
         hipsRot: [0, Math.PI, 0],
         bones: {
-          LeftShoulder: [0, 0, -0.08],
-          RightShoulder: [0, 0, 0.08],
+          LeftShoulder: [0, 0, L_ARM_DROP],
+          RightShoulder: [0, 0, R_ARM_DROP],
         },
       },
     },
     {
-      t: tStart + 2.58,
+      t: tStart + 2.78,
       pose: {
-        hipsOffset: [0, -0.01, 0.0],
+        hipsOffset: [0, -0.008, 0.0],
         hipsRot: [0, Math.PI * 0.35, 0],
         bones: {
-          RightUpLeg: [-0.14, 0, 0],
-          RightLeg: [0.22, 0, 0],
-          LeftShoulder: [0, 0, -0.08],
-          RightShoulder: [0, 0, 0.08],
+          RightUpLeg: [-0.10, 0, 0],
+          RightLeg: [0.18, 0, 0],
+          LeftShoulder: [0, 0, L_ARM_DROP],
+          RightShoulder: [0, 0, R_ARM_DROP],
         },
       },
     },
     {
-      t: tStart + 2.95,
-      pose: { hipsOffset: [0, 0, 0] },
+      t: tStart + 3.15,
+      pose: {
+        hipsOffset: [0, 0, 0],
+        bones: {
+          LeftShoulder: [0, 0, L_ARM_DROP],
+          RightShoulder: [0, 0, R_ARM_DROP],
+        },
+      },
     },
   ];
 }
 
-function makeCurlClip(id: 'dumbbell_curl' | 'barbell_curl', restHipsPos: THREE.Vector3): THREE.AnimationClip {
+function makeCurlClip(
+  id: 'dumbbell_curl' | 'barbell_curl',
+  restHipsPos: THREE.Vector3,
+  targetReps: number,
+  targetSets: number,
+): { clip: THREE.AnimationClip; timing: WorkoutTiming } {
   const isBar = id === 'barbell_curl';
-  const adduction = isBar ? 0.14 : 0.08;
-  const supinateY = isBar ? 1.28 : 1.38;
-  const readySupY = isBar ? 1.15 : 0.48;
-  const stepZ = 0.90;
+  const adduction = isBar ? 0.36 : 0.42;
+  const supinateY = isBar ? 1.24 : 1.36;
+  const readySupY = isBar ? 1.10 : 0.45;
+  const stepZ = WORKOUT_STATION.walkEndZ;
+  const repDuration = 1.50;
 
   const standingReady: PoseSpec = {
     hipsOffset: [0, 0, stepZ],
     bones: {
-      Chest: [-0.04, 0, 0],
-      LeftShoulder: [-0.08, readySupY * 0.35, -adduction],
-      RightShoulder: [-0.08, -readySupY * 0.35, adduction],
-      LeftForeArm: [-0.26, readySupY, 0],
-      RightForeArm: [-0.26, -readySupY, 0],
-      LeftHand: [0.12, 0, 0],
-      RightHand: [0.12, 0, 0],
+      Chest: [-0.03, 0, 0],
+      LeftShoulder: [-0.10, readySupY * 0.25, -adduction],
+      RightShoulder: [-0.10, -readySupY * 0.25, adduction],
+      LeftForeArm: [-0.28, readySupY, 0],
+      RightForeArm: [-0.28, -readySupY, 0],
+      LeftHand: [0.10, 0, 0],
+      RightHand: [0.10, 0, 0],
     },
   };
 
+  // Athletic deadlift-style squat keeping toes cleanly BEHIND the resting barbell at z = 1.30m
   const pickupSquat: PoseSpec = {
-    hipsOffset: [0, -0.35, stepZ - 0.03],
+    hipsOffset: [0, -0.34, stepZ - 0.02],
     bones: {
-      Spine: [0.40, 0, 0],
-      Chest: [0.34, 0, 0],
-      Neck: [-0.18, 0, 0],
-      Head: [-0.28, 0, 0],
+      Spine: [0.54, 0, 0],
+      Chest: [0.40, 0, 0],
+      Neck: [-0.24, 0, 0],
+      Head: [-0.30, 0, 0],
       LeftUpLeg: [-1.14, 0, 0.08],
       RightUpLeg: [-1.14, 0, -0.08],
-      LeftLeg: [1.44, 0, 0],
-      RightLeg: [1.44, 0, 0],
-      LeftFoot: [-0.28, 0, 0],
-      RightFoot: [-0.28, 0, 0],
-      LeftShoulder: [-0.84, 0.35, -adduction * 0.5],
-      RightShoulder: [-0.84, -0.35, adduction * 0.5],
-      LeftForeArm: [-0.14, 0.72, 0],
-      RightForeArm: [-0.14, -0.72, 0],
-      LeftHand: [0.22, 0, 0],
-      RightHand: [0.22, 0, 0],
+      LeftLeg: [1.40, 0, 0],
+      RightLeg: [1.40, 0, 0],
+      LeftFoot: [-0.26, 0, 0],
+      RightFoot: [-0.26, 0, 0],
+      LeftShoulder: [-1.12, 0.18, -0.22],
+      RightShoulder: [-1.12, -0.18, 0.22],
+      LeftForeArm: [-0.08, 0.65, 0],
+      RightForeArm: [-0.08, -0.65, 0],
+      LeftHand: [0.18, 0, 0],
+      RightHand: [0.18, 0, 0],
     },
   };
 
@@ -344,65 +465,106 @@ function makeCurlClip(id: 'dumbbell_curl' | 'barbell_curl', restHipsPos: THREE.V
     bones: {
       Spine: [-0.03, 0, 0],
       Chest: [-0.05, 0, 0],
-      Head: [0.06, 0, 0],
-      LeftShoulder: [-0.16, 0.28, -adduction],
-      RightShoulder: [-0.16, -0.28, adduction],
-      LeftForeArm: [-2.18, supinateY, 0],
-      RightForeArm: [-2.18, -supinateY, 0],
-      LeftHand: [-0.15, 0, 0],
-      RightHand: [-0.15, 0, 0],
+      Head: [0.05, 0, 0],
+      LeftShoulder: [-0.18, 0.24, -adduction],
+      RightShoulder: [-0.18, -0.24, adduction],
+      LeftForeArm: [-2.14, supinateY, 0],
+      RightForeArm: [-2.14, -supinateY, 0],
+      LeftHand: [-0.12, 0, 0],
+      RightHand: [-0.12, 0, 0],
     },
   };
 
+  const walkInEnd = 2.45;
+  const gripTouchStart = 2.95;
+  const gripLock = 3.65;
+  const standReady = 4.45;
+
   const frames: Array<{ t: number; pose: PoseSpec }> = [
-    ...makeWalkInFrames(0, 0.44, stepZ),
+    ...makeThreeStepWalkInFrames(0, WORKOUT_STATION.stepMarks[0], WORKOUT_STATION.stepMarks[1], stepZ),
     {
-      t: 2.65,
+      t: gripTouchStart,
       pose: {
-        hipsOffset: [0, -0.20, stepZ - 0.01],
+        hipsOffset: [0, -0.22, stepZ - 0.02],
         bones: {
-          Spine: [0.26, 0, 0],
-          Chest: [0.22, 0, 0],
+          Spine: [0.28, 0, 0],
+          Chest: [0.24, 0, 0],
           Head: [-0.22, 0, 0],
-          LeftUpLeg: [-0.72, 0, 0.06],
-          RightUpLeg: [-0.72, 0, -0.06],
-          LeftLeg: [1.02, 0, 0],
-          RightLeg: [1.02, 0, 0],
-          LeftFoot: [-0.22, 0, 0],
-          RightFoot: [-0.22, 0, 0],
-          LeftShoulder: [-0.52, 0, -0.06],
-          RightShoulder: [-0.52, 0, 0.06],
+          LeftUpLeg: [-0.74, 0, 0.06],
+          RightUpLeg: [-0.74, 0, -0.06],
+          LeftLeg: [1.04, 0, 0],
+          RightLeg: [1.04, 0, 0],
+          LeftFoot: [-0.24, 0, 0],
+          RightFoot: [-0.24, 0, 0],
+          LeftShoulder: [-0.62, 0, -0.28],
+          RightShoulder: [-0.62, 0, 0.28],
         },
       },
     },
-    { t: 3.20, pose: pickupSquat },
-    { t: 3.48, pose: pickupSquat }, // Hold grip cleanly
-    { t: 4.30, pose: standingReady },
-    // 3 Strict Biceps Curl Reps (1.50s per rep: eccentric/concentric)
-    { t: 5.05, pose: curlPeak },
-    { t: 5.20, pose: curlPeak },
-    { t: 5.85, pose: standingReady },
-    { t: 6.60, pose: curlPeak },
-    { t: 6.75, pose: curlPeak },
-    { t: 7.40, pose: standingReady },
-    { t: 8.15, pose: curlPeak },
-    { t: 8.32, pose: curlPeak },
-    { t: 8.95, pose: standingReady },
-    // Lower weights back cleanly to floor cradles
-    { t: 9.75, pose: pickupSquat },
-    { t: 10.02, pose: pickupSquat },
-    { t: 10.65, pose: { hipsOffset: [0, 0, stepZ], bones: { LeftShoulder: [0, 0, -0.08], RightShoulder: [0, 0, 0.08] } } },
-    ...makeWalkBackFrames(10.65, stepZ),
+    { t: 3.35, pose: pickupSquat },
+    { t: gripLock, pose: pickupSquat }, // Hands locked tightly on resting bar shaft before lift!
+    { t: standReady, pose: standingReady },
   ];
 
-  return buildClipFromPoses(id, restHipsPos, frames);
+  let cursor = standReady;
+  for (let s = 0; s < targetSets; s++) {
+    for (let r = 0; r < targetReps; r++) {
+      frames.push({ t: cursor + 0.72, pose: curlPeak });
+      frames.push({ t: cursor + 0.88, pose: curlPeak });
+      frames.push({ t: cursor + repDuration, pose: standingReady });
+      cursor += repDuration;
+    }
+    if (s < targetSets - 1) {
+      // Brief controlled rest between sets
+      frames.push({ t: cursor + 0.85, pose: standingReady });
+      cursor += 0.85;
+    }
+  }
+
+  const repsEnd = cursor;
+  const putdownTouch = repsEnd + 0.82;
+  const putdownRelease = putdownTouch + 0.30;
+  const standAfterPutdown = putdownRelease + 0.65;
+
+  frames.push({ t: putdownTouch, pose: pickupSquat });
+  frames.push({ t: putdownRelease, pose: pickupSquat });
+  frames.push({
+    t: standAfterPutdown,
+    pose: {
+      hipsOffset: [0, 0, stepZ],
+      bones: { LeftShoulder: [0, 0, -0.44], RightShoulder: [0, 0, 0.44] },
+    },
+  });
+  frames.push(...makeThreeStepWalkBackFrames(standAfterPutdown, stepZ));
+
+  const walkBackEnd = frames[frames.length - 1].t;
+  return {
+    clip: buildClipFromPoses(id, restHipsPos, frames),
+    timing: {
+      walkInEnd,
+      gripTouchStart,
+      gripLock,
+      standReady,
+      repsEnd,
+      repDuration,
+      putdownTouch,
+      putdownRelease,
+      standAfterPutdown,
+      walkBackEnd,
+    },
+  };
 }
 
-function makePushupClip(restHipsPos: THREE.Vector3): THREE.AnimationClip {
-  const stepZ = 0.84;
+function makePushupClip(
+  restHipsPos: THREE.Vector3,
+  targetReps: number,
+  targetSets: number,
+): { clip: THREE.AnimationClip; timing: WorkoutTiming } {
+  const stepZ = WORKOUT_STATION.walkEndZ;
+  const repDuration = 1.60;
 
   const plankTop: PoseSpec = {
-    hipsOffset: [0, -0.56, 0.56],
+    hipsOffset: [0, -0.56, stepZ - 0.24],
     hipsRot: [1.26, 0, 0],
     bones: {
       Spine: [0.05, 0, 0],
@@ -427,7 +589,7 @@ function makePushupClip(restHipsPos: THREE.Vector3): THREE.AnimationClip {
   };
 
   const plankBottom: PoseSpec = {
-    hipsOffset: [0, -0.76, 0.59],
+    hipsOffset: [0, -0.76, stepZ - 0.21],
     hipsRot: [1.46, 0, 0],
     bones: {
       Spine: [0.04, 0, 0],
@@ -471,30 +633,61 @@ function makePushupClip(restHipsPos: THREE.Vector3): THREE.AnimationClip {
     },
   };
 
+  const walkInEnd = 2.45;
+  const standReady = 4.05;
+
   const frames: Array<{ t: number; pose: PoseSpec }> = [
-    ...makeWalkInFrames(0, 0.42, stepZ),
-    { t: 2.65, pose: squatTrans },
-    { t: 3.45, pose: plankTop },
-    { t: 3.75, pose: plankTop },
-    // 3 Clean Push-Up Reps
-    { t: 4.55, pose: plankBottom },
-    { t: 5.35, pose: plankTop },
-    { t: 6.15, pose: plankBottom },
-    { t: 6.95, pose: plankTop },
-    { t: 7.75, pose: plankBottom },
-    { t: 8.55, pose: plankTop },
-    // Return upright onto feet
-    { t: 9.35, pose: squatTrans },
-    { t: 10.10, pose: { hipsOffset: [0, 0, stepZ], bones: { LeftShoulder: [0, 0, -0.08], RightShoulder: [0, 0, 0.08] } } },
-    ...makeWalkBackFrames(10.10, stepZ),
+    ...makeThreeStepWalkInFrames(0, WORKOUT_STATION.stepMarks[0], WORKOUT_STATION.stepMarks[1], stepZ),
+    { t: 3.05, pose: squatTrans },
+    { t: 3.78, pose: plankTop },
+    { t: standReady, pose: plankTop },
   ];
 
-  return buildClipFromPoses('pushup', restHipsPos, frames);
+  let cursor = standReady;
+  for (let s = 0; s < targetSets; s++) {
+    for (let r = 0; r < targetReps; r++) {
+      frames.push({ t: cursor + 0.80, pose: plankBottom });
+      frames.push({ t: cursor + repDuration, pose: plankTop });
+      cursor += repDuration;
+    }
+    if (s < targetSets - 1) {
+      frames.push({ t: cursor + 0.85, pose: plankTop });
+      cursor += 0.85;
+    }
+  }
+
+  const repsEnd = cursor;
+  const putdownTouch = repsEnd + 0.80;
+  const standAfterPutdown = putdownTouch + 0.72;
+
+  frames.push({ t: putdownTouch, pose: squatTrans });
+  frames.push({
+    t: standAfterPutdown,
+    pose: {
+      hipsOffset: [0, 0, stepZ],
+      bones: { LeftShoulder: [0, 0, -0.44], RightShoulder: [0, 0, 0.44] },
+    },
+  });
+  frames.push(...makeThreeStepWalkBackFrames(standAfterPutdown, stepZ));
+
+  const walkBackEnd = frames[frames.length - 1].t;
+  return {
+    clip: buildClipFromPoses('pushup', restHipsPos, frames),
+    timing: {
+      walkInEnd,
+      gripTouchStart: 3.05,
+      gripLock: standReady,
+      standReady,
+      repsEnd,
+      repDuration,
+      putdownTouch,
+      putdownRelease: putdownTouch,
+      standAfterPutdown,
+      walkBackEnd,
+    },
+  };
 }
 
-/**
- * Composite 5-part Dumbbell (knurled chrome handle + collars + twin beveled hex cast-iron heads).
- */
 function buildDumbbellGroup(
   materials: THREE.Material[],
   track: <T extends { dispose: () => void }>(r: T) => T,
@@ -524,8 +717,7 @@ function buildDumbbellGroup(
   );
   materials.push(chromeMat, ironMat, accentMat);
 
-  // Knurled handle oriented along bone-local X
-  const bar = new THREE.Mesh(track(new THREE.CylinderGeometry(0.014, 0.014, 0.14, 14)), chromeMat);
+  const bar = new THREE.Mesh(track(new THREE.CylinderGeometry(0.015, 0.015, 0.145, 14)), chromeMat);
   bar.rotation.z = Math.PI / 2;
   bar.castShadow = true;
   grp.add(bar);
@@ -554,9 +746,6 @@ function buildDumbbellGroup(
   return grp;
 }
 
-/**
- * Composite Olympic Barbell (chrome shaft + rotating bronze collars + twin pairs of 10kg rubberized plates).
- */
 function buildBarbellGroup(
   materials: THREE.Material[],
   track: <T extends { dispose: () => void }>(r: T) => T,
@@ -586,36 +775,53 @@ function buildBarbellGroup(
   );
   materials.push(barMat, plateMat, collarMat);
 
-  const shaft = new THREE.Mesh(track(new THREE.CylinderGeometry(0.013, 0.013, 0.86, 16)), barMat);
+  const shaft = new THREE.Mesh(track(new THREE.CylinderGeometry(0.014, 0.014, 0.92, 16)), barMat);
   shaft.rotation.z = Math.PI / 2;
   shaft.castShadow = true;
   grp.add(shaft);
 
-  for (const side of [-1, 1]) {
-    const sleeve = new THREE.Mesh(track(new THREE.CylinderGeometry(0.021, 0.021, 0.13, 16)), barMat);
+  // Subtle knurled grip bands so hand placement reads clearly
+  const gripMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      metalness: 0.72,
+      roughness: 0.55,
+    }),
+  );
+  materials.push(gripMat);
+  for (const s of [-1, 1]) {
+    const gripBand = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.0155, 0.0155, 0.14, 14)),
+      gripMat,
+    );
+    gripBand.rotation.z = Math.PI / 2;
+    gripBand.position.x = s * WORKOUT_STATION.barbellGripHalfX;
+    grp.add(gripBand);
+
+    const sleeve = new THREE.Mesh(track(new THREE.CylinderGeometry(0.022, 0.022, 0.14, 16)), barMat);
     sleeve.rotation.z = Math.PI / 2;
-    sleeve.position.x = side * 0.36;
+    sleeve.position.x = s * 0.40;
     grp.add(sleeve);
 
-    const collar = new THREE.Mesh(track(new THREE.CylinderGeometry(0.028, 0.028, 0.018, 16)), collarMat);
+    const collar = new THREE.Mesh(track(new THREE.CylinderGeometry(0.030, 0.030, 0.018, 16)), collarMat);
     collar.rotation.z = Math.PI / 2;
-    collar.position.x = side * 0.295;
+    collar.position.x = s * 0.33;
     grp.add(collar);
 
-    const bigPlate = new THREE.Mesh(track(new THREE.CylinderGeometry(0.115, 0.115, 0.028, 28)), plateMat);
+    const bigPlate = new THREE.Mesh(track(new THREE.CylinderGeometry(0.145, 0.145, 0.032, 28)), plateMat);
     bigPlate.rotation.z = Math.PI / 2;
-    bigPlate.position.x = side * 0.335;
+    bigPlate.position.x = s * 0.375;
     bigPlate.castShadow = true;
     grp.add(bigPlate);
 
-    const rim = new THREE.Mesh(track(new THREE.TorusGeometry(0.095, 0.005, 8, 28)), collarMat);
+    const rim = new THREE.Mesh(track(new THREE.TorusGeometry(0.12, 0.006, 8, 28)), collarMat);
     rim.rotation.y = Math.PI / 2;
-    rim.position.x = side * 0.35;
+    rim.position.x = s * 0.392;
     grp.add(rim);
 
-    const smallPlate = new THREE.Mesh(track(new THREE.CylinderGeometry(0.086, 0.086, 0.022, 24)), plateMat);
+    const smallPlate = new THREE.Mesh(track(new THREE.CylinderGeometry(0.105, 0.105, 0.024, 24)), plateMat);
     smallPlate.rotation.z = Math.PI / 2;
-    smallPlate.position.x = side * 0.368;
+    smallPlate.position.x = s * 0.412;
     smallPlate.castShadow = true;
     grp.add(smallPlate);
   }
@@ -632,7 +838,7 @@ export function buildWorkoutChoreography(
   const propsGroup = new THREE.Group();
   let baseFloorY = -floorOffsetY;
 
-  // Grounded Obsidian + Titanium Gym Runway Mat extending straight forward from pedestal
+  // Grounded Obsidian + Titanium Gym Runway Mat extending straight forward along +Z
   const runwayGroup = new THREE.Group();
   runwayGroup.visible = false;
   runwayGroup.position.y = baseFloorY;
@@ -640,56 +846,63 @@ export function buildWorkoutChoreography(
   const matSurface = track(
     new THREE.MeshStandardMaterial({
       color: 0x0d131e,
-      roughness: 0.78,
-      metalness: 0.18,
+      roughness: 0.82,
+      metalness: 0.10,
     }),
   );
   const railMat = track(
     new THREE.MeshStandardMaterial({
       color: 0x334155,
-      metalness: 0.82,
-      roughness: 0.28,
+      metalness: 0.72,
+      roughness: 0.35,
     }),
   );
   const stripMat = track(
     new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0284c7,
-      emissiveIntensity: 0.65,
-      roughness: 0.35,
+      emissiveIntensity: 0.55,
+      roughness: 0.40,
     }),
   );
   materials.push(matSurface, railMat, stripMat);
 
-  const runwayBase = new THREE.Mesh(track(new THREE.BoxGeometry(0.76, 0.012, 1.46)), matSurface);
-  runwayBase.position.set(0, -0.005, 0.68);
+  const runwayBase = new THREE.Mesh(track(new THREE.BoxGeometry(0.84, 0.012, 1.62)), matSurface);
+  runwayBase.position.set(0, -0.005, 0.76);
   runwayBase.receiveShadow = true;
   runwayGroup.add(runwayBase);
 
   for (const s of [-1, 1]) {
-    const rail = new THREE.Mesh(track(new THREE.BoxGeometry(0.016, 0.014, 1.46)), railMat);
-    rail.position.set(s * 0.388, -0.004, 0.68);
+    const rail = new THREE.Mesh(track(new THREE.BoxGeometry(0.016, 0.014, 1.62)), railMat);
+    rail.position.set(s * 0.428, -0.004, 0.76);
     runwayGroup.add(rail);
   }
 
-  // Step 1, Step 2, and Exercise Station floor marker strips
-  for (const zMark of [0.44, 0.88, 1.24]) {
-    const strip = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.002, 0.012)), stripMat);
+  // Exact Step 1 (0.34m), Step 2 (0.68m), Step 3 (1.00m) & Station strip (1.24m)
+  for (const zMark of [...WORKOUT_STATION.stepMarks, WORKOUT_STATION.barbellZ]) {
+    const strip = new THREE.Mesh(track(new THREE.BoxGeometry(0.66, 0.002, 0.012)), stripMat);
     strip.position.set(0, 0.001, zMark);
     runwayGroup.add(strip);
   }
   propsGroup.add(runwayGroup);
 
-  // Rubber Weight Cradles (Barbell & Dumbbell rests on floor at z = 1.07m)
-  const cradleMat = track(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.88, metalness: 0.1 }));
+  // Raised rubber weight cradles holding the barbell/dumbbells flush at reachable grip height
+  const cradleMat = track(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.88, metalness: 0.08 }));
   materials.push(cradleMat);
 
   const barbellCradleGroup = new THREE.Group();
   barbellCradleGroup.position.y = baseFloorY;
   for (const s of [-1, 1]) {
-    const block = new THREE.Mesh(track(new THREE.BoxGeometry(0.06, 0.024, 0.12)), cradleMat);
-    block.position.set(s * 0.25, 0.012, 1.07);
+    // Saddle blocks just inside the inner weight plates, matching barbellRestHeight = 0.21m
+    const block = new THREE.Mesh(track(new THREE.BoxGeometry(0.055, 0.16, 0.11)), cradleMat);
+    block.position.set(s * 0.30, 0.08, WORKOUT_STATION.barbellZ);
     barbellCradleGroup.add(block);
+    const lip = new THREE.Mesh(track(new THREE.BoxGeometry(0.055, 0.04, 0.025)), cradleMat);
+    lip.position.set(s * 0.30, 0.175, WORKOUT_STATION.barbellZ + 0.042);
+    barbellCradleGroup.add(lip);
+    const backLip = new THREE.Mesh(track(new THREE.BoxGeometry(0.055, 0.04, 0.025)), cradleMat);
+    backLip.position.set(s * 0.30, 0.175, WORKOUT_STATION.barbellZ - 0.042);
+    barbellCradleGroup.add(backLip);
   }
   barbellCradleGroup.visible = false;
   propsGroup.add(barbellCradleGroup);
@@ -697,8 +910,8 @@ export function buildWorkoutChoreography(
   const dumbbellCradleGroup = new THREE.Group();
   dumbbellCradleGroup.position.y = baseFloorY;
   for (const s of [-1, 1]) {
-    const block = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 0.018, 0.09)), cradleMat);
-    block.position.set(s * 0.25, 0.009, 1.06);
+    const block = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 0.09, 0.12)), cradleMat);
+    block.position.set(s * WORKOUT_STATION.dumbbellHalfX, 0.045, WORKOUT_STATION.dumbbellZ);
     dumbbellCradleGroup.add(block);
   }
   dumbbellCradleGroup.visible = false;
@@ -714,31 +927,32 @@ export function buildWorkoutChoreography(
   rightDumbbell.visible = false;
   propsGroup.add(leftDumbbell, rightDumbbell);
 
-  // AnimationMixer & Real Keyframe AnimationClips
   const mixer = new THREE.AnimationMixer(rig.rootBone);
-  const clips: Record<WorkoutId, THREE.AnimationClip> = {
-    dumbbell_curl: makeCurlClip('dumbbell_curl', rig.restHipsPos),
-    barbell_curl: makeCurlClip('barbell_curl', rig.restHipsPos),
-    pushup: makePushupClip(rig.restHipsPos),
-  };
-
-  const actions: Record<WorkoutId, THREE.AnimationAction> = {
-    dumbbell_curl: mixer.clipAction(clips.dumbbell_curl),
-    barbell_curl: mixer.clipAction(clips.barbell_curl),
-    pushup: mixer.clipAction(clips.pushup),
-  };
-
-  for (const id of Object.keys(actions) as WorkoutId[]) {
-    actions[id].loop = THREE.LoopOnce;
-    actions[id].clampWhenFinished = true;
-  }
 
   let currentWorkout: WorkoutId | null = null;
   let lastVersion = -1;
+  let activeReps = 3;
+  let activeSets = 1;
+  let activeAction: THREE.AnimationAction | null = null;
+  let activeClip: THREE.AnimationClip | null = null;
+  let activeTiming: WorkoutTiming = {
+    walkInEnd: 2.45,
+    gripTouchStart: 2.95,
+    gripLock: 3.65,
+    standReady: 4.45,
+    repsEnd: 8.95,
+    repDuration: 1.5,
+    putdownTouch: 9.77,
+    putdownRelease: 10.07,
+    standAfterPutdown: 10.72,
+    walkBackEnd: 13.87,
+  };
 
   const resetPose = () => {
-    for (const id of Object.keys(actions) as WorkoutId[]) {
-      actions[id].stop();
+    if (activeAction) {
+      activeAction.stop();
+      mixer.uncacheAction(activeAction.getClip());
+      activeAction = null;
     }
     rig.skeleton.pose();
     rig.rootBone.position.copy(rig.restHipsPos);
@@ -752,18 +966,23 @@ export function buildWorkoutChoreography(
   };
 
   const invModel = new THREE.Matrix4();
-  const footWorld = new THREE.Vector3();
-  const handLWorld = new THREE.Vector3();
-  const handRWorld = new THREE.Vector3();
-  const gripQ = new THREE.Quaternion();
-  const gripMat = new THREE.Matrix4();
+
+  const smoothstep01 = (e0: number, e1: number, x: number): number => {
+    const t = Math.max(0, Math.min(1, (x - e0) / Math.max(1e-4, e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
 
   const update = (
     dt: number,
     workoutId: WorkoutId | null,
     playing: boolean,
     version: number,
+    targetReps = 3,
+    targetSets = 1,
   ): WorkoutLiveState => {
+    const safeReps = Math.max(1, Math.min(20, Math.round(targetReps) || 3));
+    const safeSets = Math.max(1, Math.min(5, Math.round(targetSets) || 1));
+
     if (!workoutId) {
       if (currentWorkout !== null) {
         currentWorkout = null;
@@ -775,35 +994,79 @@ export function buildWorkoutChoreography(
         time: 0,
         duration: 1,
         repCount: 0,
-        phaseAr: 'وضع الاستعداد التشريحي',
+        targetReps: safeReps,
+        currentSet: 1,
+        targetSets: safeSets,
+        phaseAr: 'وضع الاستعداد',
         phaseKey: 'idle',
+        gripIkBlend: 0,
         bicepsPump: 0,
         chestTricepsPump: 0,
         legCorePump: 0,
         hipsBodyM: rig.restHipsPos.clone(),
+        weightsHeld: false,
       };
     }
 
-    if (currentWorkout !== workoutId || version !== lastVersion) {
-      for (const id of Object.keys(actions) as WorkoutId[]) {
-        actions[id].stop();
+    if (
+      currentWorkout !== workoutId ||
+      version !== lastVersion ||
+      activeReps !== safeReps ||
+      activeSets !== safeSets
+    ) {
+      if (activeAction) {
+        activeAction.stop();
+        mixer.uncacheAction(activeAction.getClip());
       }
       currentWorkout = workoutId;
       lastVersion = version;
-      const act = actions[workoutId];
-      act.reset();
-      act.play();
+      activeReps = safeReps;
+      activeSets = safeSets;
+
+      const built =
+        workoutId === 'pushup'
+          ? makePushupClip(rig.restHipsPos, safeReps, safeSets)
+          : makeCurlClip(workoutId, rig.restHipsPos, safeReps, safeSets);
+
+      activeClip = built.clip;
+      activeTiming = built.timing;
+      activeAction = mixer.clipAction(activeClip);
+      activeAction.loop = THREE.LoopOnce;
+      activeAction.clampWhenFinished = true;
+      activeAction.reset();
+      activeAction.play();
     }
 
-    const activeAct = actions[workoutId];
-    activeAct.paused = !playing;
+    if (!activeAction || !activeClip) {
+      return {
+        active: false,
+        finished: false,
+        time: 0,
+        duration: 1,
+        repCount: 0,
+        targetReps: safeReps,
+        currentSet: 1,
+        targetSets: safeSets,
+        phaseAr: 'جاهز',
+        phaseKey: 'idle',
+        gripIkBlend: 0,
+        bicepsPump: 0,
+        chestTricepsPump: 0,
+        legCorePump: 0,
+        hipsBodyM: rig.restHipsPos.clone(),
+        weightsHeld: false,
+      };
+    }
+
+    activeAction.paused = !playing;
     mixer.update(playing ? dt : 0);
 
-    const t = activeAct.time;
-    const dur = clips[workoutId].duration;
+    const t = activeAction.time;
+    const dur = activeClip.duration;
     const finished = t >= dur - 0.01;
+    const tm = activeTiming;
 
-    // Ground Contact Solver: prevent feet (or hands+toes in pushups) from floating or sinking!
+    // Ground Contact Solver on proxy skeleton
     const parentObj = rig.rootBone.parent;
     if (parentObj) {
       parentObj.updateMatrixWorld(true);
@@ -817,15 +1080,15 @@ export function buildWorkoutChoreography(
       getBodyPos(rig.byName.RightToeBase, _vB);
       let lowestSurfaceY = Math.min(_vA.y - 0.014, _vB.y - 0.014);
 
-      getBodyPos(rig.byName.LeftFoot, footWorld);
-      lowestSurfaceY = Math.min(lowestSurfaceY, footWorld.y - 0.068);
-      getBodyPos(rig.byName.RightFoot, footWorld);
-      lowestSurfaceY = Math.min(lowestSurfaceY, footWorld.y - 0.068);
+      getBodyPos(rig.byName.LeftFoot, _footWorld);
+      lowestSurfaceY = Math.min(lowestSurfaceY, _footWorld.y - 0.068);
+      getBodyPos(rig.byName.RightFoot, _footWorld);
+      lowestSurfaceY = Math.min(lowestSurfaceY, _footWorld.y - 0.068);
 
-      if (workoutId === 'pushup' && t > 2.8 && t < 9.2) {
-        getBodyPos(rig.byName.LeftHandTip, handLWorld);
-        getBodyPos(rig.byName.RightHandTip, handRWorld);
-        lowestSurfaceY = Math.min(lowestSurfaceY, handLWorld.y - 0.018, handRWorld.y - 0.018);
+      if (workoutId === 'pushup' && t > tm.gripTouchStart && t < tm.putdownTouch) {
+        getBodyPos(rig.byName.LeftHandTip, _vA);
+        getBodyPos(rig.byName.RightHandTip, _vB);
+        lowestSurfaceY = Math.min(lowestSurfaceY, _vA.y - 0.018, _vB.y - 0.018);
       }
 
       const deltaGround = baseFloorY - lowestSurfaceY;
@@ -833,7 +1096,6 @@ export function buildWorkoutChoreography(
       parentObj.updateMatrixWorld(true);
     }
 
-    // Show runway & exercise equipment & attach weights cleanly during lift!
     runwayGroup.visible = true;
     const isCurl = workoutId === 'dumbbell_curl' || workoutId === 'barbell_curl';
     barbellGroup.visible = workoutId === 'barbell_curl';
@@ -842,109 +1104,95 @@ export function buildWorkoutChoreography(
     rightDumbbell.visible = workoutId === 'dumbbell_curl';
     dumbbellCradleGroup.visible = workoutId === 'dumbbell_curl';
 
-    if (parentObj) {
-      invModel.copy(parentObj.matrixWorld).invert();
-      handLWorld.setFromMatrixPosition(rig.byName.LeftHandTip.matrixWorld).applyMatrix4(invModel);
-      handRWorld.setFromMatrixPosition(rig.byName.RightHandTip.matrixWorld).applyMatrix4(invModel);
-    }
-
-    const weightsHeld = isCurl && t >= 3.30 && t <= 9.75;
-    if (workoutId === 'barbell_curl') {
-      if (weightsHeld) {
-        _vMid.copy(handLWorld).add(handRWorld).multiplyScalar(0.5);
-        _vMid.z += 0.016;
-        barbellGroup.position.copy(_vMid);
-        _dir.copy(handLWorld).sub(handRWorld).normalize();
-        gripQ.setFromUnitVectors(_xAxis, _dir);
-        barbellGroup.quaternion.copy(gripQ);
-      } else {
-        barbellGroup.position.set(0, baseFloorY + 0.115, 1.07);
-        barbellGroup.quaternion.identity();
-      }
-    } else if (workoutId === 'dumbbell_curl') {
-      if (weightsHeld && parentObj) {
-        // Align each dumbbell straight along the athlete's palm thumb-to-pinky grip axis
-        gripMat.copy(invModel).multiply(rig.byName.LeftHandTip.matrixWorld);
-        leftDumbbell.position.setFromMatrixPosition(gripMat);
-        leftDumbbell.quaternion.setFromRotationMatrix(gripMat).multiply(_gripAlignY);
-
-        gripMat.copy(invModel).multiply(rig.byName.RightHandTip.matrixWorld);
-        rightDumbbell.position.setFromMatrixPosition(gripMat);
-        rightDumbbell.quaternion.setFromRotationMatrix(gripMat).multiply(_gripAlignY);
-      } else {
-        leftDumbbell.position.set(0.25, baseFloorY + 0.062, 1.06);
-        leftDumbbell.quaternion.identity();
-        rightDumbbell.position.set(-0.25, baseFloorY + 0.062, 1.06);
-        rightDumbbell.quaternion.identity();
+    // Exact grip IK blend: arms smoothly reach and touch the grounded bar/dumbbells before lifting,
+    // and smoothly return them to the cradles before letting go!
+    let gripIkBlend = 0;
+    if (isCurl) {
+      if (t >= tm.gripTouchStart && t <= tm.gripLock + 0.14) {
+        const blendIn = smoothstep01(tm.gripTouchStart, tm.gripLock - 0.12, t);
+        const blendOut = 1 - smoothstep01(tm.gripLock + 0.02, tm.gripLock + 0.18, t);
+        gripIkBlend = Math.min(blendIn, blendOut);
+      } else if (t >= tm.putdownTouch - 0.25 && t <= tm.putdownRelease + 0.20) {
+        const blendIn = smoothstep01(tm.putdownTouch - 0.25, tm.putdownTouch, t);
+        const blendOut = 1 - smoothstep01(tm.putdownRelease, tm.putdownRelease + 0.20, t);
+        gripIkBlend = Math.min(blendIn, blendOut);
       }
     }
 
-    // Compute exact phase, 1..3 rep counter, and live muscular contraction pumps
+    // Weight stays flush on cradles until gripLock is complete, and returns to cradles right at putdownRelease
+    const weightsHeld = isCurl && t >= tm.gripLock && t <= tm.putdownTouch + 0.04;
+
+    if (workoutId === 'barbell_curl' && !weightsHeld) {
+      barbellGroup.position.set(0, baseFloorY + WORKOUT_STATION.barbellRestHeight, WORKOUT_STATION.barbellZ);
+      barbellGroup.quaternion.identity();
+    } else if (workoutId === 'dumbbell_curl' && !weightsHeld) {
+      leftDumbbell.position.set(
+        WORKOUT_STATION.dumbbellHalfX,
+        baseFloorY + WORKOUT_STATION.dumbbellRestHeight,
+        WORKOUT_STATION.dumbbellZ,
+      );
+      leftDumbbell.quaternion.identity();
+      rightDumbbell.position.set(
+        -WORKOUT_STATION.dumbbellHalfX,
+        baseFloorY + WORKOUT_STATION.dumbbellRestHeight,
+        WORKOUT_STATION.dumbbellZ,
+      );
+      rightDumbbell.quaternion.identity();
+    }
+
+    // Compute exact phase, set, rep counter, and EMG muscle pump
     let phaseKey: WorkoutLiveState['phaseKey'] = 'idle';
     let phaseAr = 'وضع الاستعداد';
     let repCount = 0;
+    let currentSet = 1;
     let bicepsPump = 0;
     let chestTricepsPump = 0;
     let legCorePump = 0;
 
+    const setSpan = safeReps * tm.repDuration + 0.85;
     if (finished) {
       phaseKey = 'done';
-      phaseAr = 'تم إتمام 3 عدات والعودة بثبات ✓';
-      repCount = 3;
-    } else if (t < 2.05) {
+      repCount = safeReps;
+      currentSet = safeSets;
+      phaseAr = `تم إتمام ${safeReps} عدات والعودة بثبات ✓`;
+    } else if (t < tm.walkInEnd) {
       phaseKey = 'walk_in';
-      phaseAr = 'المشي خطوتين للأمام';
-      legCorePump = 0.55 + 0.35 * Math.abs(Math.sin(t * 4.5));
-    } else if (isCurl) {
-      if (t < 4.30) {
-        phaseKey = 'pickup';
-        phaseAr = t < 3.45 ? 'النزول لالتقاط الوزن من الأرض' : 'الوقوف مع إحكام القبضة';
-        legCorePump = 0.85;
-        bicepsPump = 0.35;
-      } else if (t < 8.95) {
-        phaseKey = 'rep';
-        const repElapsed = t - 4.30;
-        const repIdx = Math.min(3, Math.floor(repElapsed / 1.55) + 1);
-        repCount = repIdx;
-        const localPhase = (repElapsed % 1.55) / 1.55;
-        const peak = Math.sin(Math.min(1, localPhase) * Math.PI);
+      phaseAr = 'التقدم ٣ خطوات للأمام';
+      legCorePump = 0.5 + 0.35 * Math.abs(Math.sin(t * 4.8));
+    } else if (t < tm.standReady) {
+      phaseKey = 'pickup';
+      phaseAr = workoutId === 'pushup' ? 'النزول لوضع الضغط' : 'الانحناء لإمساك الوزن';
+      legCorePump = 0.8;
+      bicepsPump = isCurl ? 0.3 : 0;
+      chestTricepsPump = isCurl ? 0 : 0.4;
+    } else if (t < tm.repsEnd) {
+      phaseKey = 'rep';
+      const rel = Math.max(0, t - tm.standReady);
+      currentSet = Math.min(safeSets, Math.floor(rel / setSpan) + 1);
+      const inSet = rel - (currentSet - 1) * setSpan;
+      repCount = Math.min(safeReps, Math.floor(Math.min(inSet, safeReps * tm.repDuration - 0.001) / tm.repDuration) + 1);
+      const localPhase = (inSet % tm.repDuration) / tm.repDuration;
+      const peak = Math.sin(Math.min(1, localPhase) * Math.PI);
+      if (isCurl) {
         bicepsPump = 0.3 + 0.7 * peak;
-        phaseAr = `العدة ${repIdx} / 3 — انقباض ذات الرأسين والساعد`;
-      } else if (t < 10.65) {
-        phaseKey = 'putdown';
-        phaseAr = 'إعادة الوزن بهدوء على الأرض';
-        legCorePump = 0.75;
+        phaseAr = `العدة ${repCount} / ${safeReps}`;
       } else {
-        phaseKey = 'walk_back';
-        phaseAr = 'الالتفاف والعودة خطوتين للمكان الأصلي';
-        legCorePump = 0.55 + 0.35 * Math.abs(Math.sin(t * 4.5));
-      }
-    } else {
-      // Push-up choreography phases
-      if (t < 3.65) {
-        phaseKey = 'pickup';
-        phaseAr = 'النزول لوضعية البلانك للضغط';
-        chestTricepsPump = 0.45;
-        legCorePump = 0.7;
-      } else if (t < 8.65) {
-        phaseKey = 'rep';
-        const repElapsed = t - 3.65;
-        const repIdx = Math.min(3, Math.floor(repElapsed / 1.65) + 1);
-        repCount = repIdx;
-        const localPhase = (repElapsed % 1.65) / 1.65;
-        const depth = Math.sin(Math.min(1, localPhase) * Math.PI);
-        chestTricepsPump = 0.35 + 0.65 * depth;
+        chestTricepsPump = 0.35 + 0.65 * peak;
         legCorePump = 0.65;
-        phaseAr = `عدة ضغط ${repIdx} / 3 — الصدرية والترايسبس والبطن`;
-      } else if (t < 10.10) {
-        phaseKey = 'putdown';
-        phaseAr = 'النهوض والوقوف باستقامة';
-        legCorePump = 0.75;
-      } else {
-        phaseKey = 'walk_back';
-        phaseAr = 'الالتفاف والعودة خطوتين للمكان الأصلي';
-        legCorePump = 0.55 + 0.35 * Math.abs(Math.sin(t * 4.5));
+        phaseAr = `عدة ضغط ${repCount} / ${safeReps}`;
       }
+    } else if (t < tm.standAfterPutdown) {
+      phaseKey = 'putdown';
+      repCount = safeReps;
+      currentSet = safeSets;
+      phaseAr = workoutId === 'pushup' ? 'الوقوف باستقامة' : 'إعادة الوزن على الحامل';
+      legCorePump = 0.75;
+    } else {
+      phaseKey = 'walk_back';
+      repCount = safeReps;
+      currentSet = safeSets;
+      phaseAr = 'العودة ٣ خطوات لمكان الوقوف';
+      legCorePump = 0.5 + 0.35 * Math.abs(Math.sin(t * 4.8));
     }
 
     _hipsTmp.copy(rig.rootBone.position);
@@ -954,12 +1202,17 @@ export function buildWorkoutChoreography(
       time: t,
       duration: dur,
       repCount,
+      targetReps: safeReps,
+      currentSet,
+      targetSets: safeSets,
       phaseAr,
       phaseKey,
+      gripIkBlend,
       bicepsPump,
       chestTricepsPump,
       legCorePump,
       hipsBodyM: _hipsTmp.clone(),
+      weightsHeld,
     };
   };
 
@@ -979,9 +1232,8 @@ export function buildWorkoutChoreography(
     rightDumbbell,
     dumbbellCradleGroup,
     mixer,
-    actions,
-    clips,
     materials,
+    getTiming: () => activeTiming,
     update,
     setFloorOffsetY,
     resetPose,

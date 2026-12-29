@@ -1,18 +1,25 @@
 import * as THREE from 'three';
 import { AthleteRigFamily, GenderGroup, WorkoutId, WorkoutStatus } from '../types/sports';
-import { buildWorkoutChoreography } from './workoutChoreography';
+import { buildWorkoutChoreography, WORKOUT_STATION } from './workoutChoreography';
 import { BONE_INDEX, BoneName } from './humanSkeletonRig';
 
 type MixamoRigMap = Partial<Record<BoneName, THREE.Bone>>;
 
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
+const _vC = new THREE.Vector3();
 const _vDir = new THREE.Vector3();
 const _vTarget = new THREE.Vector3();
+const _p0 = new THREE.Vector3();
+const _p1 = new THREE.Vector3();
+const _vDeltaLocal = new THREE.Vector3();
 const _qDeltaWorld = new THREE.Quaternion();
 const _qParentWorld = new THREE.Quaternion();
 const _qParentInv = new THREE.Quaternion();
 const _qChildWorld = new THREE.Quaternion();
+const _qGrip = new THREE.Quaternion();
+const _xAxis = new THREE.Vector3(1, 0, 0);
+const _matInv = new THREE.Matrix4();
 const _hipsWorld = new THREE.Vector3();
 
 function findRigBone(root: THREE.Object3D, name: BoneName): THREE.Bone | undefined {
@@ -182,6 +189,8 @@ export interface MixamoWorkoutPlayer {
     playing: boolean,
     version: number,
     phaseOffset: number,
+    targetReps?: number,
+    targetSets?: number,
   ) => {
     status: WorkoutStatus;
     followZ: number;
@@ -191,9 +200,11 @@ export interface MixamoWorkoutPlayer {
 
 /**
  * Animates every loaded female/male athlete rig:
- * - Plays realistic `idle` clip (from model or shared clip) or relaxes T-pose arms down naturally
- * - Retargets `dumbbell_curl`, `barbell_curl`, and `pushup` cleanly via
- *   parent-world quaternion conjugation so dumbbells, barbell, and push-up posture work across all rigs!
+ * - Correctly converts proxy root displacement from model space into Bip01's rotated local parent
+ *   space so ALL 20 athletes walk 3 crisp steps STRAIGHT FORWARD (never sideways!)
+ * - Uses analytical 2-bone arm IK right during pickup & putdown so both palms physically lock
+ *   onto the resting barbell shaft / dumbbell handles before lifting (zero floating/teleporting!)
+ * - Supports dynamic rep counts (1..20) and sets (1..5) driven by voice commands or HUD steppers.
  */
 export function createMixamoWorkoutPlayer(
   modelRoot: THREE.Object3D,
@@ -246,7 +257,7 @@ export function createMixamoWorkoutPlayer(
     idleAction.play();
   }
 
-  // Build synthetic rig proxy compatible with `buildWorkoutChoreography`
+  // Build synthetic rig proxy in modelRoot-aligned world space (feet at y = 0, facing +Z)
   const proxyJoints: Record<BoneName, THREE.Vector3> = {} as Record<BoneName, THREE.Vector3>;
   const proxyBones: Record<BoneName, THREE.Bone> = {} as Record<BoneName, THREE.Bone>;
   const proxyBoneList: THREE.Bone[] = [];
@@ -315,13 +326,7 @@ export function createMixamoWorkoutPlayer(
   proxyGroup.visible = true;
 
   const hipsBone = propRigBones.Hips;
-  const hipsRestPos = hipsBone ? hipsBone.position.clone() : new THREE.Vector3(0, 0.95, 0);
-  const hipsBindScaleRatio = (() => {
-    if (!hipsBone || !hipsBone.parent) return 1.0;
-    const parentScale = new THREE.Vector3();
-    hipsBone.parent.getWorldScale(parentScale);
-    return Math.abs(parentScale.y) > 1e-4 ? 1 / parentScale.y : 1.0;
-  })();
+  const hipsRestPos = hipsBone ? hipsBone.position.clone() : new THREE.Vector3(0, 0, 0);
 
   let wasInWorkout = false;
 
@@ -373,13 +378,100 @@ export function createMixamoWorkoutPlayer(
     }
   };
 
-  const syncProxyToRealRig = () => {
+  /**
+   * Aligns real Bip01 upperArm & forearm smoothly toward a target palm position in world space
+   * using damped 2-segment aim so both hands rest squarely on the barbell shaft / dumbbell handles.
+   */
+  const aimArmTowardTargetWorld = (
+    upperKey: 'LeftShoulder' | 'RightShoulder',
+    foreKey: 'LeftForeArm' | 'RightForeArm',
+    handKey: 'LeftHand' | 'RightHand',
+    targetWorld: THREE.Vector3,
+    blend: number,
+  ) => {
+    if (blend <= 0.001) return;
+    const upper = propRigBones[upperKey];
+    const fore = propRigBones[foreKey];
+    const hand = propRigBones[handKey];
+    if (!upper || !fore || !hand || !upper.parent || !fore.parent) return;
+
+    modelRoot.updateMatrixWorld(true);
+    const shoulderW = new THREE.Vector3().setFromMatrixPosition(upper.matrixWorld);
+    const elbowW = new THREE.Vector3().setFromMatrixPosition(fore.matrixWorld);
+    const wristW = new THREE.Vector3().setFromMatrixPosition(hand.matrixWorld);
+
+    const upperLen = Math.max(0.08, shoulderW.distanceTo(elbowW));
+    const foreLen = Math.max(0.08, elbowW.distanceTo(wristW));
+    const toTarget = _vDir.subVectors(targetWorld, shoulderW);
+    const maxReach = (upperLen + foreLen) * 0.99;
+    const minReach = Math.abs(upperLen - foreLen) + 0.02;
+    const dist = Math.min(maxReach, Math.max(minReach, toTarget.length()));
+    const aimDir = toTarget.clone().normalize();
+
+    // Law of cosines for natural slight elbow bend pointing slightly backward
+    const cosAngle = THREE.MathUtils.clamp(
+      (upperLen * upperLen + dist * dist - foreLen * foreLen) / (2 * upperLen * dist),
+      -1,
+      1,
+    );
+    const bendAngle = Math.acos(cosAngle);
+    const poleDir = new THREE.Vector3(upperKey === 'LeftShoulder' ? 0.25 : -0.25, 0.15, -0.95).normalize();
+    const perp = poleDir.clone().addScaledVector(aimDir, -poleDir.dot(aimDir));
+    if (perp.lengthSq() > 1e-5) perp.normalize();
+    else perp.set(0, 0, -1);
+
+    const desiredElbowW = shoulderW
+      .clone()
+      .addScaledVector(aimDir, Math.cos(bendAngle) * upperLen)
+      .addScaledVector(perp, Math.sin(bendAngle) * upperLen);
+
+    // Rotate upper arm toward desired elbow
+    const curUpperDir = _vA.subVectors(elbowW, shoulderW).normalize();
+    const desUpperDir = _vB.subVectors(desiredElbowW, shoulderW).normalize();
+    _qDeltaWorld.setFromUnitVectors(curUpperDir, desUpperDir);
+    const curUpperWQ = new THREE.Quaternion();
+    upper.getWorldQuaternion(curUpperWQ);
+    const desUpperWQ = _qDeltaWorld.clone().multiply(curUpperWQ);
+    upper.parent.getWorldQuaternion(_qParentWorld);
+    _qParentInv.copy(_qParentWorld).invert();
+    const desUpperLocal = _qParentInv.clone().multiply(desUpperWQ);
+    upper.quaternion.slerp(desUpperLocal, blend);
+
+    // Update & rotate forearm toward exact target palm point
+    modelRoot.updateMatrixWorld(true);
+    const newElbowW = new THREE.Vector3().setFromMatrixPosition(fore.matrixWorld);
+    const newWristW = new THREE.Vector3().setFromMatrixPosition(hand.matrixWorld);
+    const curForeDir = _vA.subVectors(newWristW, newElbowW).normalize();
+    const desForeDir = _vC.subVectors(targetWorld, newElbowW).normalize();
+    _qDeltaWorld.setFromUnitVectors(curForeDir, desForeDir);
+    const curForeWQ = new THREE.Quaternion();
+    fore.getWorldQuaternion(curForeWQ);
+    const desForeWQ = _qDeltaWorld.clone().multiply(curForeWQ);
+    fore.parent.getWorldQuaternion(_qParentWorld);
+    _qParentInv.copy(_qParentWorld).invert();
+    const desForeLocal = _qParentInv.clone().multiply(desForeWQ);
+    fore.quaternion.slerp(desForeLocal, blend);
+  };
+
+  /**
+   * Maps proxy pose cleanly onto real Bip01 skeleton.
+   * CRITICAL FIX: Convert hips displacement from modelRoot/world space INTO hipsBone.parent's
+   * local coordinate frame so -90° Y-rotated Bip01 root walks 100% STRAIGHT FORWARD!
+   */
+  const syncProxyToRealRig = (gripIkBlend: number, workoutId: WorkoutId) => {
     restoreRestPose();
     proxyGroup.updateMatrixWorld(true);
 
-    if (hipsBone) {
-      _vDir.copy(proxyBones.Hips.position).sub(proxyRig.restHipsPos);
-      hipsBone.position.copy(hipsRestPos).addScaledVector(_vDir, hipsBindScaleRatio);
+    if (hipsBone && hipsBone.parent) {
+      // Transform both restHipsPos and animated hips position through proxyGroup -> hipsBone.parent local
+      hipsBone.parent.updateMatrixWorld(true);
+      _matInv.copy(hipsBone.parent.matrixWorld).invert();
+
+      _p0.copy(proxyRig.restHipsPos).applyMatrix4(proxyGroup.matrixWorld).applyMatrix4(_matInv);
+      _p1.copy(proxyBones.Hips.position).applyMatrix4(proxyGroup.matrixWorld).applyMatrix4(_matInv);
+      _vDeltaLocal.subVectors(_p1, _p0);
+
+      hipsBone.position.copy(hipsRestPos).add(_vDeltaLocal);
     }
 
     const order: BoneName[] = [
@@ -419,18 +511,22 @@ export function createMixamoWorkoutPlayer(
       realBone.quaternion.copy(_qParentInv).multiply(_qChildWorld);
     }
 
-    modelRoot.updateMatrixWorld(true);
+    // Apply analytical hand-grip IK toward the resting barbell/dumbbell coordinates right before lift & release
+    if (gripIkBlend > 0.001 && (workoutId === 'barbell_curl' || workoutId === 'dumbbell_curl')) {
+      proxyGroup.updateMatrixWorld(true);
+      const isBar = workoutId === 'barbell_curl';
+      const gx = isBar ? WORKOUT_STATION.barbellGripHalfX : WORKOUT_STATION.dumbbellHalfX;
+      const gy = isBar ? WORKOUT_STATION.barbellRestHeight : WORKOUT_STATION.dumbbellRestHeight;
+      const gz = isBar ? WORKOUT_STATION.barbellZ : WORKOUT_STATION.dumbbellZ;
 
-    if (propRigBones.LeftHandTip && propRigBones.RightHandTip) {
-      propRigBones.LeftHandTip.getWorldPosition(_vA);
-      propRigBones.RightHandTip.getWorldPosition(_vB);
-      proxyGroup.worldToLocal(_vA);
-      proxyGroup.worldToLocal(_vB);
-      proxyBones.LeftHandTip.position.copy(_vA);
-      proxyBones.RightHandTip.position.copy(_vB);
-      proxyBones.LeftHandTip.matrixWorld.copy(propRigBones.LeftHandTip.matrixWorld);
-      proxyBones.RightHandTip.matrixWorld.copy(propRigBones.RightHandTip.matrixWorld);
+      const leftTargetW = new THREE.Vector3(gx, gy, gz).applyMatrix4(proxyGroup.matrixWorld);
+      const rightTargetW = new THREE.Vector3(-gx, gy, gz).applyMatrix4(proxyGroup.matrixWorld);
+
+      aimArmTowardTargetWorld('LeftShoulder', 'LeftForeArm', 'LeftHand', leftTargetW, gripIkBlend);
+      aimArmTowardTargetWorld('RightShoulder', 'RightForeArm', 'RightHand', rightTargetW, gripIkBlend);
     }
+
+    modelRoot.updateMatrixWorld(true);
   };
 
   let idleInitialized = false;
@@ -442,10 +538,12 @@ export function createMixamoWorkoutPlayer(
     playing: boolean,
     version: number,
     phaseOffset: number,
+    targetReps = 3,
+    targetSets = 1,
   ) => {
     if (!workoutId) {
       if (wasInWorkout) {
-        choreo.update(0, null, false, version);
+        choreo.update(0, null, false, version, targetReps, targetSets);
         restoreRestPose();
         wasInWorkout = false;
       }
@@ -471,6 +569,9 @@ export function createMixamoWorkoutPlayer(
           time: 0,
           duration: 1,
           repCount: 0,
+          targetReps,
+          currentSet: 1,
+          targetSets,
           phaseKey: 'idle' as const,
         },
         followZ: 0,
@@ -478,35 +579,39 @@ export function createMixamoWorkoutPlayer(
     }
 
     wasInWorkout = true;
-    const wState = choreo.update(dt, workoutId, playing, version);
-    syncProxyToRealRig();
+    const wState = choreo.update(dt, workoutId, playing, version, targetReps, targetSets);
+    syncProxyToRealRig(wState.gripIkBlend, workoutId);
 
-    if (
-      workoutId === 'barbell_curl' &&
-      choreo.barbellGroup.visible &&
-      wState.time >= 3.3 &&
-      wState.time <= 9.75 &&
-      propRigBones.LeftHand &&
-      propRigBones.RightHand
-    ) {
-      propRigBones.LeftHand.getWorldPosition(_vA);
-      propRigBones.RightHand.getWorldPosition(_vB);
-      choreo.propsGroup.worldToLocal(_vA);
-      choreo.propsGroup.worldToLocal(_vB);
-      choreo.barbellGroup.position.copy(_vA).add(_vB).multiplyScalar(0.5);
-      choreo.barbellGroup.position.z += 0.025;
-    } else if (workoutId === 'dumbbell_curl' && wState.time >= 3.3 && wState.time <= 9.75) {
-      const lHand = propRigBones.LeftHandTip ?? propRigBones.LeftHand;
-      const rHand = propRigBones.RightHandTip ?? propRigBones.RightHand;
-      if (lHand) {
-        lHand.getWorldPosition(_vA);
+    // Attach barbell/dumbbells strictly to the athlete's real palm wrists (zero teleport / zero flying bar!)
+    if (wState.weightsHeld) {
+      const lPalm = propRigBones.LeftHand;
+      const rPalm = propRigBones.RightHand;
+
+      if (workoutId === 'barbell_curl' && lPalm && rPalm) {
+        lPalm.getWorldPosition(_vA);
+        rPalm.getWorldPosition(_vB);
         choreo.propsGroup.worldToLocal(_vA);
-        choreo.leftDumbbell.position.copy(_vA);
-      }
-      if (rHand) {
-        rHand.getWorldPosition(_vB);
         choreo.propsGroup.worldToLocal(_vB);
-        choreo.rightDumbbell.position.copy(_vB);
+        choreo.barbellGroup.position.copy(_vA).add(_vB).multiplyScalar(0.5);
+        _vDir.subVectors(_vA, _vB);
+        if (_vDir.lengthSq() > 1e-5) {
+          _vDir.normalize();
+          _qGrip.setFromUnitVectors(_xAxis, _vDir);
+          choreo.barbellGroup.quaternion.copy(_qGrip);
+        }
+      } else if (workoutId === 'dumbbell_curl') {
+        if (lPalm) {
+          lPalm.getWorldPosition(_vA);
+          choreo.propsGroup.worldToLocal(_vA);
+          choreo.leftDumbbell.position.copy(_vA);
+          choreo.leftDumbbell.quaternion.identity();
+        }
+        if (rPalm) {
+          rPalm.getWorldPosition(_vB);
+          choreo.propsGroup.worldToLocal(_vB);
+          choreo.rightDumbbell.position.copy(_vB);
+          choreo.rightDumbbell.quaternion.identity();
+        }
       }
     }
 
@@ -522,6 +627,9 @@ export function createMixamoWorkoutPlayer(
         time: wState.time,
         duration: wState.duration,
         repCount: wState.repCount,
+        targetReps: wState.targetReps,
+        currentSet: wState.currentSet,
+        targetSets: wState.targetSets,
         phaseKey: wState.phaseKey,
       },
       followZ: Math.max(-0.5, Math.min(1.4, wState.hipsBodyM.z)),
