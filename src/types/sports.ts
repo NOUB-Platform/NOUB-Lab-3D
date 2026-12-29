@@ -58,12 +58,19 @@ export type VoiceProviderMode = 'auto' | 'local';
 export type VoiceServerProvider = 'gemini' | 'openai_compatible' | 'none';
 
 export interface VoiceCommand {
-  action?: 'start_workout' | 'stop' | 'pause' | 'resume' | 'replay' | 'hide_ui' | 'show_ui' | 'set_view_all';
+  action?:
+    | 'start_workout'
+    | 'stop'
+    | 'pause'
+    | 'resume'
+    | 'replay'
+    | 'hide_ui'
+    | 'show_ui'
+    | 'set_view_all'
+    | 'open_anatomy';
   workout?: WorkoutId;
   reps?: number;
   sets?: number;
-  outfit?: OutfitId;
-  applyOutfitToAll?: boolean;
   speed?: number;
   angle?: CameraAngleId;
   gender?: GenderGroup;
@@ -93,6 +100,8 @@ export interface AthleteDesignMeta {
   archetypeAr: string;
   archetypeEn: string;
   targetHeightM: number;
-  yellowHex: string;
-  stripeHex: string;
+  topColorHex: string;
+  bottomColorHex: string;
+  shoeColorHex: string;
+  tintStrength: number;
 }

@@ -7,14 +7,14 @@ import {
 import { WorkoutId } from '../types/sports';
 
 export const WORKOUT_STATION = {
-  walkEndZ: 0.88,
-  barbellZ: 1.30,
-  barbellGripHalfX: 0.21,
-  barbellRestHeight: 0.21, // Shaft Y above floor on raised bumper cradles
-  dumbbellZ: 1.28,
+  walkEndZ: 0.80,
+  barbellZ: 1.24,
+  barbellGripHalfX: 0.22,
+  barbellRestHeight: 0.23, // Shaft Y above floor on raised bumper cradles
+  dumbbellZ: 1.22,
   dumbbellHalfX: 0.25,
-  dumbbellRestHeight: 0.145, // Handle Y above floor on raised cradles
-  stepMarks: [0.29, 0.59, 0.88] as const,
+  dumbbellRestHeight: 0.16, // Handle Y above floor on raised cradles
+  stepMarks: [0.27, 0.54, 0.80] as const,
 };
 
 export interface WorkoutTiming {
@@ -41,8 +41,9 @@ export interface WorkoutLiveState {
   targetSets: number;
   phaseAr: string;
   phaseKey: 'idle' | 'walk_in' | 'pickup' | 'rep' | 'putdown' | 'walk_back' | 'done';
-  // Live IK blend weights (0..1) so real athlete palms physically lock onto the bar/dumbbells before lift
+  // Live IK blend weights (0..1) so real athlete palms physically lock onto the bar/dumbbells or floor
   gripIkBlend: number;
+  pushupIkBlend: number;
   // Live physiological EMG / pump intensities (0..1)
   bicepsPump: number;
   chestTricepsPump: number;
@@ -418,60 +419,61 @@ function makeCurlClip(
   targetSets: number,
 ): { clip: THREE.AnimationClip; timing: WorkoutTiming } {
   const isBar = id === 'barbell_curl';
-  const adduction = isBar ? 0.36 : 0.42;
-  const supinateY = isBar ? 1.24 : 1.36;
-  const readySupY = isBar ? 1.10 : 0.45;
+  const adduction = isBar ? 0.44 : 0.46;
+  const supinateY = isBar ? -1.42 : -1.28;
+  const readySupY = isBar ? -1.18 : -0.58;
   const stepZ = WORKOUT_STATION.walkEndZ;
   const repDuration = 1.50;
 
+  // Elbows tucked slightly forward (-0.28 X) so bar/dumbbells hang cleanly IN FRONT of thighs (no pelvis clip!)
   const standingReady: PoseSpec = {
     hipsOffset: [0, 0, stepZ],
     bones: {
       Chest: [-0.03, 0, 0],
-      LeftShoulder: [-0.10, readySupY * 0.25, -adduction],
-      RightShoulder: [-0.10, -readySupY * 0.25, adduction],
-      LeftForeArm: [-0.28, readySupY, 0],
-      RightForeArm: [-0.28, -readySupY, 0],
-      LeftHand: [0.10, 0, 0],
-      RightHand: [0.10, 0, 0],
+      LeftShoulder: [-0.28, -0.14, -adduction],
+      RightShoulder: [-0.28, 0.14, adduction],
+      LeftForeArm: [-0.36, readySupY, 0],
+      RightForeArm: [-0.36, -readySupY, 0],
+      LeftHand: [0.12, 0, 0],
+      RightHand: [0.12, 0, 0],
     },
   };
 
-  // Athletic deadlift-style squat keeping toes cleanly BEHIND the resting barbell at z = 1.30m
+  // Athletic deadlift-style squat keeping toes cleanly BEHIND the resting barbell at z = 1.24m
   const pickupSquat: PoseSpec = {
-    hipsOffset: [0, -0.34, stepZ - 0.02],
+    hipsOffset: [0, -0.42, stepZ - 0.02],
     bones: {
-      Spine: [0.54, 0, 0],
-      Chest: [0.40, 0, 0],
-      Neck: [-0.24, 0, 0],
-      Head: [-0.30, 0, 0],
-      LeftUpLeg: [-1.14, 0, 0.08],
-      RightUpLeg: [-1.14, 0, -0.08],
-      LeftLeg: [1.40, 0, 0],
-      RightLeg: [1.40, 0, 0],
-      LeftFoot: [-0.26, 0, 0],
-      RightFoot: [-0.26, 0, 0],
-      LeftShoulder: [-1.12, 0.18, -0.22],
-      RightShoulder: [-1.12, -0.18, 0.22],
-      LeftForeArm: [-0.08, 0.65, 0],
-      RightForeArm: [-0.08, -0.65, 0],
-      LeftHand: [0.18, 0, 0],
-      RightHand: [0.18, 0, 0],
+      Spine: [0.58, 0, 0],
+      Chest: [0.42, 0, 0],
+      Neck: [-0.26, 0, 0],
+      Head: [-0.32, 0, 0],
+      LeftUpLeg: [-1.20, 0, 0.08],
+      RightUpLeg: [-1.20, 0, -0.08],
+      LeftLeg: [1.50, 0, 0],
+      RightLeg: [1.50, 0, 0],
+      LeftFoot: [-0.28, 0, 0],
+      RightFoot: [-0.28, 0, 0],
+      LeftShoulder: [-1.18, -0.10, -0.28],
+      RightShoulder: [-1.18, 0.10, 0.28],
+      LeftForeArm: [-0.14, -0.55, 0],
+      RightForeArm: [-0.14, 0.55, 0],
+      LeftHand: [0.16, 0, 0],
+      RightHand: [0.16, 0, 0],
     },
   };
 
   const curlPeak: PoseSpec = {
     hipsOffset: [0, 0, stepZ],
     bones: {
-      Spine: [-0.03, 0, 0],
+      Spine: [-0.04, 0, 0],
       Chest: [-0.05, 0, 0],
       Head: [0.05, 0, 0],
-      LeftShoulder: [-0.18, 0.24, -adduction],
-      RightShoulder: [-0.18, -0.24, adduction],
-      LeftForeArm: [-2.14, supinateY, 0],
-      RightForeArm: [-2.14, -supinateY, 0],
-      LeftHand: [-0.12, 0, 0],
-      RightHand: [-0.12, 0, 0],
+      LeftShoulder: [-0.36, -0.18, -adduction],
+      RightShoulder: [-0.36, 0.18, adduction],
+      LeftForeArm: [-1.96, supinateY, 0],
+      RightForeArm: [-1.96, -supinateY, 0],
+      LeftHand: [-0.08, 0, 0],
+      RightHand: [-0.08, 0, 0],
     },
   };
 
@@ -564,8 +566,8 @@ function makePushupClip(
   const repDuration = 1.60;
 
   const plankTop: PoseSpec = {
-    hipsOffset: [0, -0.56, stepZ - 0.24],
-    hipsRot: [1.26, 0, 0],
+    hipsOffset: [0, -0.58, stepZ - 0.22],
+    hipsRot: [1.28, 0, 0],
     bones: {
       Spine: [0.05, 0, 0],
       Chest: [0.04, 0, 0],
@@ -579,17 +581,17 @@ function makePushupClip(
       RightFoot: [1.18, 0, 0],
       LeftToeBase: [-1.05, 0, 0],
       RightToeBase: [-1.05, 0, 0],
-      LeftShoulder: [-1.28, 0.14, 0.22],
-      RightShoulder: [-1.28, -0.14, -0.22],
-      LeftForeArm: [-0.08, 0, 0],
-      RightForeArm: [-0.08, 0, 0],
-      LeftHand: [-1.15, 0, 0],
-      RightHand: [-1.15, 0, 0],
+      LeftShoulder: [-1.42, 0.06, -0.34],
+      RightShoulder: [-1.42, -0.06, 0.34],
+      LeftForeArm: [-0.12, 0, 0],
+      RightForeArm: [-0.12, 0, 0],
+      LeftHand: [-1.10, 0, 0],
+      RightHand: [-1.10, 0, 0],
     },
   };
 
   const plankBottom: PoseSpec = {
-    hipsOffset: [0, -0.76, stepZ - 0.21],
+    hipsOffset: [0, -0.78, stepZ - 0.20],
     hipsRot: [1.46, 0, 0],
     bones: {
       Spine: [0.04, 0, 0],
@@ -604,12 +606,12 @@ function makePushupClip(
       RightFoot: [1.28, 0, 0],
       LeftToeBase: [-1.15, 0, 0],
       RightToeBase: [-1.15, 0, 0],
-      LeftShoulder: [-0.48, 0.22, 0.68],
-      RightShoulder: [-0.48, -0.22, -0.68],
-      LeftForeArm: [-1.72, 0, 0],
-      RightForeArm: [-1.72, 0, 0],
-      LeftHand: [-0.62, 0, 0],
-      RightHand: [-0.62, 0, 0],
+      LeftShoulder: [-0.88, 0.14, 0.12],
+      RightShoulder: [-0.88, -0.14, -0.12],
+      LeftForeArm: [-1.52, 0, 0],
+      RightForeArm: [-1.52, 0, 0],
+      LeftHand: [-0.70, 0, 0],
+      RightHand: [-0.70, 0, 0],
     },
   };
 
@@ -893,15 +895,15 @@ export function buildWorkoutChoreography(
   const barbellCradleGroup = new THREE.Group();
   barbellCradleGroup.position.y = baseFloorY;
   for (const s of [-1, 1]) {
-    // Saddle blocks just inside the inner weight plates, matching barbellRestHeight = 0.21m
-    const block = new THREE.Mesh(track(new THREE.BoxGeometry(0.055, 0.16, 0.11)), cradleMat);
-    block.position.set(s * 0.30, 0.08, WORKOUT_STATION.barbellZ);
+    // Saddle blocks just inside the inner weight plates, matching barbellRestHeight = 0.23m
+    const block = new THREE.Mesh(track(new THREE.BoxGeometry(0.055, 0.18, 0.11)), cradleMat);
+    block.position.set(s * 0.30, 0.09, WORKOUT_STATION.barbellZ);
     barbellCradleGroup.add(block);
     const lip = new THREE.Mesh(track(new THREE.BoxGeometry(0.055, 0.04, 0.025)), cradleMat);
-    lip.position.set(s * 0.30, 0.175, WORKOUT_STATION.barbellZ + 0.042);
+    lip.position.set(s * 0.30, 0.195, WORKOUT_STATION.barbellZ + 0.042);
     barbellCradleGroup.add(lip);
     const backLip = new THREE.Mesh(track(new THREE.BoxGeometry(0.055, 0.04, 0.025)), cradleMat);
-    backLip.position.set(s * 0.30, 0.175, WORKOUT_STATION.barbellZ - 0.042);
+    backLip.position.set(s * 0.30, 0.195, WORKOUT_STATION.barbellZ - 0.042);
     barbellCradleGroup.add(backLip);
   }
   barbellCradleGroup.visible = false;
@@ -910,8 +912,8 @@ export function buildWorkoutChoreography(
   const dumbbellCradleGroup = new THREE.Group();
   dumbbellCradleGroup.position.y = baseFloorY;
   for (const s of [-1, 1]) {
-    const block = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 0.09, 0.12)), cradleMat);
-    block.position.set(s * WORKOUT_STATION.dumbbellHalfX, 0.045, WORKOUT_STATION.dumbbellZ);
+    const block = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 0.105, 0.12)), cradleMat);
+    block.position.set(s * WORKOUT_STATION.dumbbellHalfX, 0.052, WORKOUT_STATION.dumbbellZ);
     dumbbellCradleGroup.add(block);
   }
   dumbbellCradleGroup.visible = false;
@@ -1000,6 +1002,7 @@ export function buildWorkoutChoreography(
         phaseAr: 'وضع الاستعداد',
         phaseKey: 'idle',
         gripIkBlend: 0,
+        pushupIkBlend: 0,
         bicepsPump: 0,
         chestTricepsPump: 0,
         legCorePump: 0,
@@ -1050,6 +1053,7 @@ export function buildWorkoutChoreography(
         phaseAr: 'جاهز',
         phaseKey: 'idle',
         gripIkBlend: 0,
+        pushupIkBlend: 0,
         bicepsPump: 0,
         chestTricepsPump: 0,
         legCorePump: 0,
@@ -1107,15 +1111,22 @@ export function buildWorkoutChoreography(
     // Exact grip IK blend: arms smoothly reach and touch the grounded bar/dumbbells before lifting,
     // and smoothly return them to the cradles before letting go!
     let gripIkBlend = 0;
+    let pushupIkBlend = 0;
     if (isCurl) {
       if (t >= tm.gripTouchStart && t <= tm.gripLock + 0.14) {
-        const blendIn = smoothstep01(tm.gripTouchStart, tm.gripLock - 0.12, t);
+        const blendIn = smoothstep01(tm.gripTouchStart, tm.gripLock - 0.10, t);
         const blendOut = 1 - smoothstep01(tm.gripLock + 0.02, tm.gripLock + 0.18, t);
         gripIkBlend = Math.min(blendIn, blendOut);
       } else if (t >= tm.putdownTouch - 0.25 && t <= tm.putdownRelease + 0.20) {
         const blendIn = smoothstep01(tm.putdownTouch - 0.25, tm.putdownTouch, t);
         const blendOut = 1 - smoothstep01(tm.putdownRelease, tm.putdownRelease + 0.20, t);
         gripIkBlend = Math.min(blendIn, blendOut);
+      }
+    } else if (workoutId === 'pushup') {
+      if (t >= 3.25 && t <= tm.putdownTouch + 0.08) {
+        const pIn = smoothstep01(3.25, 3.78, t);
+        const pOut = 1 - smoothstep01(tm.repsEnd + 0.02, tm.putdownTouch - 0.06, t);
+        pushupIkBlend = Math.min(pIn, pOut);
       }
     }
 
@@ -1208,6 +1219,7 @@ export function buildWorkoutChoreography(
       phaseAr,
       phaseKey,
       gripIkBlend,
+      pushupIkBlend,
       bicepsPump,
       chestTricepsPump,
       legCorePump,

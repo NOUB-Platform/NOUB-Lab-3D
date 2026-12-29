@@ -8,7 +8,6 @@ import {
   CameraAngleId,
   ControlMode,
   GenderGroup,
-  OutfitId,
   ViewSelection,
   WorkoutId,
   WorkoutStatus,
@@ -28,7 +27,6 @@ export interface ZoomRequest {
 interface SportsViewportProps {
   gender: GenderGroup;
   viewSelection: ViewSelection;
-  outfitsByAthlete: Record<AthleteId, OutfitId>;
   drawerOpen: boolean;
   controlMode: ControlMode;
   activeWorkout: WorkoutId | null;
@@ -67,7 +65,6 @@ function detectSoftwareGl(gl: WebGLRenderingContext | WebGL2RenderingContext): b
 export const SportsViewport: React.FC<SportsViewportProps> = ({
   gender,
   viewSelection,
-  outfitsByAthlete,
   drawerOpen,
   controlMode,
   activeWorkout,
@@ -94,7 +91,6 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
   const propsRef = useRef({
     gender,
     viewSelection,
-    outfitsByAthlete,
     drawerOpen,
     controlMode,
     activeWorkout,
@@ -114,7 +110,6 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
   propsRef.current = {
     gender,
     viewSelection,
-    outfitsByAthlete,
     drawerOpen,
     controlMode,
     activeWorkout,
@@ -157,11 +152,6 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
     }
     athletesRef.current?.applyTheme(stageBgHex, isDarkTheme);
   }, [stageBgHex, isDarkTheme]);
-
-  // Sync outfit updates immediately without reloading GLBs
-  useEffect(() => {
-    athletesRef.current?.applyOutfits(outfitsByAthlete);
-  }, [outfitsByAthlete]);
 
   // Swap Female (10) <-> Male (10) only when gender actually toggles after mount
   useEffect(() => {
@@ -284,7 +274,7 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
     const scene = new THREE.Scene();
     const initialBg = new THREE.Color(propsRef.current.stageBgHex);
     scene.background = initialBg;
-    scene.fog = new THREE.FogExp2(initialBg.getHex(), 0.032);
+    scene.fog = new THREE.FogExp2(initialBg.getHex(), 0.011);
     sceneRef.current = scene;
 
     const mountGender = (targetGender: GenderGroup) => {
@@ -302,11 +292,9 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
         maxAnisotropy,
         isSoftwareGl,
         initialBgHex: propsRef.current.stageBgHex,
-        initialOutfits: propsRef.current.outfitsByAthlete,
         onProgress: (pct) => setLoadPct(pct),
         onReady: () => {
           nextAthletes.applyTheme(propsRef.current.stageBgHex, propsRef.current.isDarkTheme);
-          nextAthletes.applyOutfits(propsRef.current.outfitsByAthlete);
           setIsLoaded(true);
           propsRef.current.onReady?.();
         },
@@ -356,7 +344,7 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
     scene.add(rimLight);
 
     const initAspect = (container.clientWidth || 800) / (container.clientHeight || 600);
-    const camera = new THREE.PerspectiveCamera(36, initAspect, 0.08, 70);
+    const camera = new THREE.PerspectiveCamera(36, initAspect, 0.08, 120);
     const startGoal = resolveCameraGoal(
       'front',
       propsRef.current.viewSelection,
@@ -373,7 +361,7 @@ export const SportsViewport: React.FC<SportsViewportProps> = ({
     controls.dampingFactor = 0.08;
     controls.target.set(...startGoal.target);
     controls.minDistance = 0.8;
-    controls.maxDistance = 30.0;
+    controls.maxDistance = 52.0;
     controls.maxPolarAngle = Math.PI * 0.495;
     controls.update();
     controlsRef.current = controls;

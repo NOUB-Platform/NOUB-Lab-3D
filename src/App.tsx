@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Component, ErrorInfo, ReactNode, useCallback, useEffect, useState } from 'react';
+import { Component, ErrorInfo, ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CameraRequest,
   SportsViewport,
@@ -22,25 +22,15 @@ import {
   CameraAngleId,
   ControlMode,
   GenderGroup,
-  OutfitId,
   ViewSelection,
   VoiceCommand,
   WorkoutId,
   WorkoutStatus,
 } from './types/sports';
-import { DEFAULT_OUTFIT_ID } from './sports/outfitCatalog';
+import { getAthletesByGender } from './sports/athleteCatalog';
 import { clampSpeed } from './sports/workoutRules';
 import { clampReps, clampSets } from './sports/voiceCommandParser';
-
-const ALL_IDS: AthleteId[] = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10'];
-
-function createUniformOutfits(outfitId: OutfitId): Record<AthleteId, OutfitId> {
-  const map = {} as Record<AthleteId, OutfitId>;
-  for (const id of ALL_IDS) {
-    map[id] = outfitId;
-  }
-  return map;
-}
+import { AnatomyPrototypeView } from './anatomyProto/AnatomyPrototypeView';
 
 const IDLE_WORKOUT: WorkoutStatus = {
   active: false,
@@ -96,14 +86,29 @@ export function App() {
   const { theme, setTheme, themeDef } = useThemePreference();
   const { lang, toggleLang } = useLangPreference();
   const isAr = lang === 'ar';
+  const [appMode, setAppMode] = useState<'studio' | 'anatomy'>(() => {
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('mode') === 'anatomy'
+        ? 'anatomy'
+        : 'studio';
+    }
+    return 'studio';
+  });
+
+  const handleSetAppMode = useCallback((nextMode: 'studio' | 'anatomy') => {
+    setAppMode(nextMode);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (nextMode === 'anatomy') url.searchParams.set('mode', 'anatomy');
+      else url.searchParams.delete('mode');
+      window.history.replaceState({}, '', url.toString());
+    }
+  }, []);
 
   const [railVisible, setRailVisible] = useState(true);
   const [activeDrawer, setActiveDrawer] = useState<ToolDrawerId>(null);
   const [gender, setGender] = useState<GenderGroup>('female');
   const [viewSelection, setViewSelection] = useState<ViewSelection>('all');
-  const [outfitsByAthlete, setOutfitsByAthlete] = useState<Record<AthleteId, OutfitId>>(() =>
-    createUniformOutfits(DEFAULT_OUTFIT_ID),
-  );
   const [controlMode, setControlMode] = useState<ControlMode>('rotate');
   const [activeWorkout, setActiveWorkout] = useState<WorkoutId | null>(null);
   const [workoutPlaying, setWorkoutPlaying] = useState(true);
@@ -117,20 +122,14 @@ export function App() {
   const [cameraRequest, setCameraRequest] = useState<CameraRequest | null>(null);
   const [zoomRequest, setZoomRequest] = useState<ZoomRequest | null>(null);
 
-  const handleChangeOutfit = useCallback(
-    (outfitId: OutfitId) => {
-      if (viewSelection === 'all') {
-        setOutfitsByAthlete(createUniformOutfits(outfitId));
-      } else {
-        setOutfitsByAthlete((prev) => ({ ...prev, [viewSelection]: outfitId }));
-      }
-    },
-    [viewSelection],
-  );
+  const selectedAthleteMeta = useMemo(() => {
+    if (viewSelection === 'all') return null;
+    return getAthletesByGender(gender).find((a) => a.id === viewSelection) ?? null;
+  }, [gender, viewSelection]);
 
-  const handleApplyOutfitToAll = useCallback((outfitId: OutfitId) => {
-    setOutfitsByAthlete(createUniformOutfits(outfitId));
-  }, []);
+  const anatomyAthleteMeta = useMemo(() => {
+    return selectedAthleteMeta ?? getAthletesByGender(gender)[0] ?? null;
+  }, [gender, selectedAthleteMeta]);
 
   const handleStartWorkout = useCallback((id: WorkoutId) => {
     setActiveWorkout(id);
@@ -172,9 +171,23 @@ export function App() {
     setCameraRequest((prev) => ({ id: (prev?.id ?? 0) + 1, angle: 'front' }));
   }, []);
 
+  const handleChangeGenderInAnatomy = useCallback((nextGender: GenderGroup) => {
+    setGender(nextGender);
+    setViewSelection((prev) => (prev === 'all' ? '01' : prev));
+    setActiveWorkout(null);
+    setWorkoutPlaying(false);
+    setWorkoutStatus(IDLE_WORKOUT);
+  }, []);
+
   const handleSelectAthlete = useCallback((id: AthleteId) => {
     setViewSelection(id);
   }, []);
+
+  const handleOpenAnatomy = useCallback(() => {
+    setActiveDrawer(null);
+    setViewSelection((prev) => (prev === 'all' ? '01' : prev));
+    handleSetAppMode('anatomy');
+  }, [handleSetAppMode]);
 
   const handleToggleRailVisible = useCallback(() => {
     setRailVisible((prev) => {
@@ -194,15 +207,6 @@ export function App() {
         setViewSelection('all');
       }
 
-      if (cmd.outfit) {
-        if (cmd.applyOutfitToAll || viewSelection === 'all') {
-          setOutfitsByAthlete(createUniformOutfits(cmd.outfit));
-        } else {
-          const targetId = cmd.athleteId ?? viewSelection;
-          setOutfitsByAthlete((prev) => ({ ...prev, [targetId]: cmd.outfit! }));
-        }
-      }
-
       if (cmd.speed !== undefined) {
         setWorkoutSpeed(clampSpeed(cmd.speed));
       }
@@ -217,7 +221,9 @@ export function App() {
         setWorkoutSets(clampSets(cmd.sets));
       }
 
-      if (cmd.workout) {
+      if (cmd.action === 'open_anatomy') {
+        handleOpenAnatomy();
+      } else if (cmd.workout) {
         setActiveWorkout(cmd.workout);
         setWorkoutPlaying(true);
         setWorkoutVersion((v) => v + 1);
@@ -240,7 +246,7 @@ export function App() {
         setRailVisible(true);
       }
     },
-    [viewSelection],
+    [handleOpenAnatomy],
   );
 
   const handleWorkoutStatus = useCallback((status: WorkoutStatus) => {
@@ -270,14 +276,33 @@ export function App() {
         handleToggleRailVisible();
       } else if (e.key === 'Escape') {
         setActiveDrawer(null);
-      } else if (e.code === 'Space' && activeWorkout) {
+      } else if (e.code === 'Space' && activeWorkout && appMode === 'studio') {
         e.preventDefault();
         setWorkoutPlaying((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeWorkout, handleToggleRailVisible]);
+  }, [activeWorkout, appMode, handleToggleRailVisible]);
+
+  if (appMode === 'anatomy') {
+    return (
+      <AppErrorBoundary>
+        <AnatomyPrototypeView
+          lang={lang}
+          onToggleLang={toggleLang}
+          theme={theme}
+          themeDef={themeDef}
+          onSelectTheme={setTheme}
+          sex={gender}
+          onChangeSex={handleChangeGenderInAnatomy}
+          selectedAthlete={anatomyAthleteMeta}
+          onSelectAthlete={handleSelectAthlete}
+          onExit={() => handleSetAppMode('studio')}
+        />
+      </AppErrorBoundary>
+    );
+  }
 
   return (
     <AppErrorBoundary>
@@ -290,7 +315,6 @@ export function App() {
         <SportsViewport
           gender={gender}
           viewSelection={viewSelection}
-          outfitsByAthlete={outfitsByAthlete}
           drawerOpen={railVisible && activeDrawer !== null}
           controlMode={controlMode}
           activeWorkout={activeWorkout}
@@ -331,9 +355,13 @@ export function App() {
                   NOUB LAB
                 </h1>
                 <p className="hidden sm:block text-[10px] opacity-80 whitespace-nowrap">
-                  {isAr
-                    ? 'استوديو التمارين · ١٠ سيدات و١٠ رجال'
-                    : '3D Athletics Studio · 10 Women & 10 Men'}
+                  {selectedAthleteMeta
+                    ? isAr
+                      ? `${selectedAthleteMeta.nameAr} #${selectedAthleteMeta.id} · ${selectedAthleteMeta.sportAr}`
+                      : `${selectedAthleteMeta.nameEn} #${selectedAthleteMeta.id} · ${selectedAthleteMeta.sportEn}`
+                    : isAr
+                      ? 'استوديو التمارين · ١٠ سيدات و١٠ رجال'
+                      : '3D Athletics Studio · 10 Women & 10 Men'}
                 </p>
               </div>
             </div>
@@ -356,9 +384,7 @@ export function App() {
           onChangeGender={handleChangeGender}
           viewSelection={viewSelection}
           onSelectView={setViewSelection}
-          outfitsByAthlete={outfitsByAthlete}
-          onChangeOutfit={handleChangeOutfit}
-          onApplyOutfitToAll={handleApplyOutfitToAll}
+          onOpenAnatomy={handleOpenAnatomy}
           controlMode={controlMode}
           onChangeControlMode={setControlMode}
           activeWorkout={activeWorkout}

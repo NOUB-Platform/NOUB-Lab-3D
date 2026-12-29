@@ -11,8 +11,6 @@ import {
   resolveCameraGoal,
 } from './workoutRules';
 
-import { OUTFIT_CATALOG, getOutfitMeta } from './outfitCatalog';
-
 describe('resolveCameraGoal', () => {
   it('frames solo closer than all-10 lineup for the same angle', () => {
     const all = resolveCameraGoal('front', 'all', 'ar', 'female');
@@ -50,20 +48,6 @@ describe('resolveCameraGoal', () => {
       assert.equal(goal.pos.length, 3);
       assert.equal(goal.target.length, 3);
       assert.ok(goal.pos.every((n) => Number.isFinite(n)));
-    }
-  });
-});
-
-describe('OUTFIT_CATALOG', () => {
-  it('contains all 5 requested athletic outfits with localized labels', () => {
-    assert.deepEqual(
-      OUTFIT_CATALOG.map((o) => o.id),
-      ['kill_bill', 'bruce_lee', 'taekwondo', 'wetsuit', 'base_skin'],
-    );
-    for (const outfit of OUTFIT_CATALOG) {
-      assert.ok(outfit.labelAr.length > 0);
-      assert.ok(outfit.labelEn.length > 0);
-      assert.equal(getOutfitMeta(outfit.id).shaderIndex, outfit.shaderIndex);
     }
   });
 });

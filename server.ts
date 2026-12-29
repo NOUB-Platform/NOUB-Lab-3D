@@ -8,7 +8,6 @@ import type {
   AthleteId,
   CameraAngleId,
   GenderGroup,
-  OutfitId,
   VoiceCommand,
   VoiceServerProvider,
   WorkoutId,
@@ -29,15 +28,9 @@ const ALLOWED_ACTIONS = new Set([
   'hide_ui',
   'show_ui',
   'set_view_all',
+  'open_anatomy',
 ]);
 const ALLOWED_WORKOUTS = new Set<WorkoutId>(['dumbbell_curl', 'barbell_curl', 'pushup']);
-const ALLOWED_OUTFITS = new Set<OutfitId>([
-  'kill_bill',
-  'bruce_lee',
-  'taekwondo',
-  'wetsuit',
-  'base_skin',
-]);
 const ALLOWED_ANGLES = new Set<CameraAngleId>([
   'front',
   'three_quarter',
@@ -64,12 +57,10 @@ const ALLOWED_ATHLETES = new Set<AthleteId>([
 const SYSTEM_INSTRUCTION = `You are a voice-command parser for NOUB LAB, a 3D athletic & medical biomechanics studio.
 Convert the user's Arabic (including Egyptian colloquial) or English spoken/typed instruction into a single structured JSON command.
 Allowed values:
-- action: "start_workout" | "stop" | "pause" | "resume" | "replay" | "hide_ui" | "show_ui" | "set_view_all" | null
+- action: "start_workout" | "stop" | "pause" | "resume" | "replay" | "hide_ui" | "show_ui" | "set_view_all" | "open_anatomy" | null
 - workout: "dumbbell_curl" (دمبل/دابل) | "barbell_curl" (بار/حديد) | "pushup" (ضغط/بوش اب) | null
 - reps: integer 1..20 or null (e.g. "اعمل 6 ضغط" -> workout="pushup", reps=6, action="start_workout")
 - sets: integer 1..5 or null (e.g. "مجموعة واحدة" -> sets=1)
-- outfit: "kill_bill" | "bruce_lee" | "taekwondo" | "wetsuit" | "base_skin" (الجلد البشري/شورت/بدون بدلة) | null
-- applyOutfitToAll: boolean (true if user says للكل / الجميع / كلهم)
 - speed: number 0.5..2.0 or null ("أسرع"=1.5, "بالراحة/أبطأ"=0.5, "عادي"=1.0)
 - angle: "front" | "three_quarter" | "left" | "back" | "right" | "upper" | "face" | null
 - gender: "female" | "male" | null
@@ -92,6 +83,7 @@ const COMMAND_JSON_SCHEMA = {
         'hide_ui',
         'show_ui',
         'set_view_all',
+        'open_anatomy',
         null,
       ],
     },
@@ -101,11 +93,6 @@ const COMMAND_JSON_SCHEMA = {
     },
     reps: { type: ['integer', 'null'] },
     sets: { type: ['integer', 'null'] },
-    outfit: {
-      type: ['string', 'null'],
-      enum: ['kill_bill', 'bruce_lee', 'taekwondo', 'wetsuit', 'base_skin', null],
-    },
-    applyOutfitToAll: { type: ['boolean', 'null'] },
     speed: { type: ['number', 'null'] },
     angle: {
       type: ['string', 'null'],
@@ -199,13 +186,6 @@ function sanitizeParsedCommand(
   if (typeof raw.sets === 'number' && Number.isFinite(raw.sets)) {
     cmd.sets = Math.max(1, Math.min(5, Math.round(raw.sets)));
     hasAction = true;
-  }
-  if (typeof raw.outfit === 'string' && ALLOWED_OUTFITS.has(raw.outfit as OutfitId)) {
-    cmd.outfit = raw.outfit as OutfitId;
-    hasAction = true;
-  }
-  if (raw.applyOutfitToAll === true) {
-    cmd.applyOutfitToAll = true;
   }
   if (typeof raw.speed === 'number' && Number.isFinite(raw.speed)) {
     cmd.speed = Math.max(0.5, Math.min(2.0, Math.round(raw.speed * 100) / 100));

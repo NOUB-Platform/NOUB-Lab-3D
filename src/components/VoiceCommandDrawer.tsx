@@ -50,8 +50,8 @@ const QUICK_CHIPS_AR = [
   'اعمل ٦ ضغط',
   'العب دمبل ٤ عدات',
   'البار ٥ عدات',
-  'لبّسه تايكوندو',
-  'الجلد البشري',
+  'تشريح وطبقات',
+  'الرجالة',
   'وقف',
 ];
 
@@ -59,8 +59,8 @@ const QUICK_CHIPS_EN = [
   '6 pushups',
   '4 dumbbell reps',
   '5 barbell reps',
-  'taekwondo outfit',
-  'human skin',
+  'anatomy layers',
+  'men',
   'stop',
 ];
 
@@ -148,8 +148,8 @@ export const VoiceCommandDrawer: React.FC<VoiceCommandDrawerProps> = ({
           ok: false,
           heard: cleaned,
           message: isAr
-            ? 'لم أفهم الأمر — جرّب: "اعمل ٦ ضغط" أو "العب بار ٤ عدات" أو "تايكوندو".'
-            : 'Command not recognized — try "6 pushups", "barbell 4 reps", or "taekwondo".',
+            ? 'لم أفهم الأمر — جرّب: "اعمل ٦ ضغط" أو "العب بار ٤ عدات" أو "تشريح".'
+            : 'Command not recognized — try "6 pushups", "barbell 4 reps", or "anatomy".',
           source: 'error',
         });
       }

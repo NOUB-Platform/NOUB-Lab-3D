@@ -6,16 +6,13 @@ import {
   AthleteDesignMeta,
   AthleteId,
   GenderGroup,
-  OutfitId,
   ViewSelection,
   WorkoutId,
   WorkoutStatus,
 } from '../types/sports';
 import { getAthletesByGender, getAthleteSlotTransform } from '../sports/athleteCatalog';
-import { DEFAULT_OUTFIT_ID } from '../sports/outfitCatalog';
 import {
-  applyOutfitSystemToAthlete,
-  AthleteOutfitController,
+  applyNativeOutfitStyleToAthlete,
   normalizeAthleteRoot,
 } from './yellowTracksuitMaterial';
 import { createMixamoWorkoutPlayer, MixamoWorkoutPlayer } from './mixamoWorkoutPlayer';
@@ -25,7 +22,6 @@ export interface AthletesSceneOptions {
   maxAnisotropy: number;
   isSoftwareGl: boolean;
   initialBgHex: string;
-  initialOutfits?: Record<AthleteId, OutfitId>;
   onProgress?: (pct: number) => void;
   onFirstModelReady?: () => void;
   onReady?: () => void;
@@ -37,7 +33,6 @@ interface LoadedAthleteSlot {
   slotGroup: THREE.Group;
   modelRoot: THREE.Object3D;
   player: MixamoWorkoutPlayer;
-  outfitCtrl: AthleteOutfitController;
   pedestalDiscMat: THREE.MeshStandardMaterial;
   pedestalRingMat: THREE.MeshStandardMaterial;
 }
@@ -59,7 +54,6 @@ export interface AthletesSceneHandle {
     status: WorkoutStatus;
     followZ: number;
   };
-  applyOutfits: (outfits: Record<AthleteId, OutfitId>) => void;
   applyTheme: (bgHex: string, isDark: boolean) => void;
   dispose: () => void;
 }
@@ -183,7 +177,7 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
 
   // Wide matte studio runway floor spanning full 10-athlete wide crescent lineup
   const gridTex = track(createLabGridTexture(options.maxAnisotropy));
-  gridTex.repeat.set(30, 30);
+  gridTex.repeat.set(60, 60);
   const floorMat = track(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(options.initialBgHex).multiplyScalar(0.95),
@@ -192,7 +186,7 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
       metalness: 0.12,
     }),
   );
-  const floorMesh = new THREE.Mesh(track(new THREE.PlaneGeometry(52, 52)), floorMat);
+  const floorMesh = new THREE.Mesh(track(new THREE.PlaneGeometry(110, 110)), floorMat);
   floorMesh.rotation.x = -Math.PI / 2;
   floorMesh.position.y = -0.038;
   floorMesh.receiveShadow = !options.isSoftwareGl;
@@ -209,9 +203,6 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
   let firstFired = false;
   let currentBgHex = options.initialBgHex;
   let currentIsDark = true;
-  let currentOutfits: Partial<Record<AthleteId, OutfitId>> = options.initialOutfits
-    ? { ...options.initialOutfits }
-    : {};
 
   const isTransientLoadError = (err: unknown): boolean => {
     const msg = err instanceof Error ? err.message : String(err ?? '');
@@ -271,14 +262,7 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
 
       const modelRoot = gltf.scene;
       const landmarks = normalizeAthleteRoot(modelRoot, meta, options.isSoftwareGl);
-      const initOutfit = currentOutfits[meta.id] ?? DEFAULT_OUTFIT_ID;
-      const outfitCtrl = applyOutfitSystemToAthlete(
-        modelRoot,
-        meta,
-        landmarks,
-        initOutfit,
-        track,
-      );
+      applyNativeOutfitStyleToAthlete(modelRoot, meta, landmarks, track);
 
       modelRoot.traverse((obj) => {
         obj.userData.athleteId = meta.id;
@@ -332,7 +316,6 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
         slotGroup,
         modelRoot,
         player,
-        outfitCtrl,
         pedestalDiscMat: ped.discMat,
         pedestalRingMat: ped.ringMat,
       });
@@ -444,14 +427,6 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
     return { status: primaryStatus, followZ };
   };
 
-  const applyOutfits = (outfits: Record<AthleteId, OutfitId>) => {
-    currentOutfits = { ...outfits };
-    for (const [id, slot] of slots.entries()) {
-      const next = outfits[id] ?? DEFAULT_OUTFIT_ID;
-      slot.outfitCtrl.setOutfit(next);
-    }
-  };
-
   const applyTheme = (bgHex: string, isDark: boolean) => {
     currentBgHex = bgHex;
     currentIsDark = isDark;
@@ -484,5 +459,5 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
     }
   };
 
-  return { group, pickTargets, update, applyOutfits, applyTheme, dispose };
+  return { group, pickTargets, update, applyTheme, dispose };
 }

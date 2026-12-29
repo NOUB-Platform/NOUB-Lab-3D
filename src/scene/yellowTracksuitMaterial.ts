@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { AthleteDesignMeta, OutfitId } from '../types/sports';
-import { getOutfitMeta } from '../sports/outfitCatalog';
+import { AthleteDesignMeta } from '../types/sports';
 
 export interface RigLandmarks {
   height: number;
@@ -17,11 +16,6 @@ export interface RigLandmarks {
   footX: number;
   footZ: number;
   frontSign: number;
-}
-
-export interface AthleteOutfitController {
-  setOutfit: (outfitId: OutfitId) => void;
-  getOutfit: () => OutfitId;
 }
 
 const _v = new THREE.Vector3();
@@ -476,39 +470,35 @@ function stampAnatomicalAttributes(
   geom.setAttribute('aLimbFwd', new THREE.BufferAttribute(limbFwdArr, 2));
 }
 
-interface OutfitUniforms {
-  uOutfitIndex: { value: number };
+interface NativePaletteUniforms {
+  uTopColor: { value: THREE.Color };
+  uBottomColor: { value: THREE.Color };
+  uShoeColor: { value: THREE.Color };
   uSkinColor: { value: THREE.Color };
-  uNeckY: { value: number };
-  uChestY: { value: number };
+  uTintStrength: { value: number };
   uWaistY: { value: number };
-  uHipsY: { value: number };
   uAnkleY: { value: number };
-  uFrontSign: { value: number };
 }
 
-function attachOutfitShader(
+function attachNativeOutfitShader(
   mat: THREE.MeshStandardMaterial,
   meta: AthleteDesignMeta,
-  landmarks: RigLandmarks,
-  skinColor: THREE.Color,
-  uniforms: OutfitUniforms,
+  uniforms: NativePaletteUniforms,
 ): void {
   mat.metalness = 0.0;
-  mat.roughness = 0.82;
-  mat.envMapIntensity = 0.28;
+  mat.roughness = 0.80;
+  mat.envMapIntensity = 0.34;
   mat.color.setHex(0xffffff);
-  mat.customProgramCacheKey = () => `noub_outfit_sys_v6_${meta.gender}_${meta.id}`;
+  mat.customProgramCacheKey = () => `noub_native_outfit_v1_${meta.gender}_${meta.id}`;
 
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uOutfitIndex = uniforms.uOutfitIndex;
+    shader.uniforms.uTopColor = uniforms.uTopColor;
+    shader.uniforms.uBottomColor = uniforms.uBottomColor;
+    shader.uniforms.uShoeColor = uniforms.uShoeColor;
     shader.uniforms.uSkinColor = uniforms.uSkinColor;
-    shader.uniforms.uNeckY = uniforms.uNeckY;
-    shader.uniforms.uChestY = uniforms.uChestY;
+    shader.uniforms.uTintStrength = uniforms.uTintStrength;
     shader.uniforms.uWaistY = uniforms.uWaistY;
-    shader.uniforms.uHipsY = uniforms.uHipsY;
     shader.uniforms.uAnkleY = uniforms.uAnkleY;
-    shader.uniforms.uFrontSign = uniforms.uFrontSign;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -518,12 +508,10 @@ function attachOutfitShader(
         attribute vec4 aBoneGrpA;
         attribute vec4 aBoneGrpB;
         attribute vec4 aLimbCoord;
-        attribute vec2 aLimbFwd;
         varying vec3 vBodyPos;
         varying vec4 vBoneGrpA;
         varying vec4 vBoneGrpB;
-        varying vec4 vLimbCoord;
-        varying vec2 vLimbFwd;`,
+        varying vec4 vLimbCoord;`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -531,57 +519,37 @@ function attachOutfitShader(
         vBodyPos = aBodyPos;
         vBoneGrpA = aBoneGrpA;
         vBoneGrpB = aBoneGrpB;
-        vLimbCoord = aLimbCoord;
-        vLimbFwd = aLimbFwd;`,
+        vLimbCoord = aLimbCoord;`,
       );
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
-        uniform float uOutfitIndex;
+        uniform vec3 uTopColor;
+        uniform vec3 uBottomColor;
+        uniform vec3 uShoeColor;
         uniform vec3 uSkinColor;
-        uniform float uNeckY;
-        uniform float uChestY;
+        uniform float uTintStrength;
         uniform float uWaistY;
-        uniform float uHipsY;
         uniform float uAnkleY;
-        uniform float uFrontSign;
         varying vec3 vBodyPos;
         varying vec4 vBoneGrpA;
         varying vec4 vBoneGrpB;
         varying vec4 vLimbCoord;
-        varying vec2 vLimbFwd;
-        float noubRoughnessOut;
 
-        // Crisp low-cut athletic running sneaker (كوتشي رياضي):
-        // thin rubber outsole, thick white cushioned midsole, breathable mesh upper, side accent & laces
-        vec3 buildAthleticSneaker(
-          vec3 upperCol,
-          vec3 stripeCol,
-          float y,
-          float frontZ,
-          float outLeg
-        ) {
-          float isOutsole = step(y, 0.008);
-          float isMidsole = step(0.008, y) * step(y, 0.032);
-          float isSock = smoothstep(0.072, 0.078, y);
-          float laceZone = smoothstep(0.036, 0.044, y)
-            * (1.0 - smoothstep(0.068, 0.074, y))
-            * smoothstep(0.015, 0.045, frontZ)
-            * smoothstep(0.032, 0.016, abs(fract(abs(vBodyPos.x) * 4.0) - 0.0))
-            * (1.0 - smoothstep(0.45, 0.65, outLeg));
-          float sideAccent = smoothstep(0.036, 0.044, y)
-            * (1.0 - smoothstep(0.062, 0.068, y))
-            * smoothstep(0.42, 0.66, outLeg)
-            * smoothstep(-0.02, 0.03, frontZ);
-          float laceBars = step(0.55, fract(frontZ * 42.0)) * smoothstep(0.035, 0.055, y) * step(y, 0.070) * smoothstep(0.01, 0.08, frontZ) * (1.0 - smoothstep(0.25, 0.55, outLeg));
-          vec3 col = mix(upperCol, stripeCol, sideAccent);
-          col = mix(col, vec3(0.95, 0.96, 0.98), clamp(laceZone * 0.45 + laceBars * 0.85, 0.0, 1.0));
-          col = mix(col, vec3(0.94, 0.95, 0.97), isMidsole);
-          col = mix(col, vec3(0.18, 0.20, 0.24), isOutsole);
-          col = mix(col, vec3(0.92, 0.93, 0.96), isSock);
-          return col;
+        float colorHueMatchSkin(vec3 col, vec3 skinRef) {
+          float lum = dot(col, vec3(0.299, 0.587, 0.114));
+          if (lum < 0.15 || lum > 0.90) return 0.0;
+          vec3 nCol = col / max(0.001, length(col));
+          vec3 nSkin = skinRef / max(0.001, length(skinRef));
+          float dirSim = dot(nCol, nSkin);
+          float warmRatio = step(col.b * 1.09, col.r) * step(col.g * 0.99, col.r) * step(col.b * 0.92, col.g);
+          float cMax = max(col.r, max(col.g, col.b));
+          float cMin = min(col.r, min(col.g, col.b));
+          float sat = (cMax - cMin) / max(0.001, cMax);
+          float skinSatBand = smoothstep(0.10, 0.18, sat) * (1.0 - smoothstep(0.54, 0.70, sat));
+          return smoothstep(0.955, 0.988, dirSim) * warmRatio * skinSatBand;
         }`,
       )
       .replace(
@@ -589,12 +557,7 @@ function attachOutfitShader(
         `#include <map_fragment>
         vec3 origCol = diffuseColor.rgb;
         float origLum = dot(origCol, vec3(0.299, 0.587, 0.114));
-        // Subtle natural form shading that removes baked original shirt/jeans colors
-        float softSkinForm = clamp(0.90 + (origLum - 0.44) * 0.22, 0.78, 1.08);
-        float fabricFold = clamp(0.84 + (origLum - 0.42) * 0.34, 0.70, 1.12);
-        vec3 skinTone = uSkinColor * softSkinForm;
 
-        // Exact anatomical bone weights from Bip01 skeleton (zero cross-bleed!)
         float wTorso = vBoneGrpA.x;
         float wUpperArm = vBoneGrpA.y;
         float wForearm = vBoneGrpA.z;
@@ -603,231 +566,34 @@ function attachOutfitShader(
         float wThigh = vBoneGrpB.y;
         float wCalf = vBoneGrpB.z;
         float wFoot = vBoneGrpB.w;
+        float tArm = vLimbCoord.x;
 
         float wArm = wUpperArm + wForearm + wHand;
         float wLeg = wThigh + wCalf + wFoot;
-        float tArm = vLimbCoord.x;
-        float outArm = vLimbCoord.y;
-        float tLeg = vLimbCoord.z;
-        float outLeg = vLimbCoord.w;
-        float armFwd = vLimbFwd.x;
-        float legFwd = vLimbFwd.y;
 
-        float frontZ = vBodyPos.z * uFrontSign;
-        float isFront = smoothstep(-0.02, 0.04, frontZ);
-        float isArmPixel = smoothstep(0.32, 0.62, wArm);
-        float isLegPixel = smoothstep(0.34, 0.64, wLeg) * (1.0 - isArmPixel);
-        float isTorsoPixel = clamp(1.0 - isArmPixel - isLegPixel, 0.0, 1.0);
-        float isSneakerPixel = clamp(
-          smoothstep(0.25, 0.56, wFoot) * step(vBodyPos.y, 0.115)
-          + smoothstep(0.112, 0.088, vBodyPos.y) * isLegPixel,
+        // Detect exposed skin pixels from the original photographic texture + anatomical safety zones
+        float texSkin = colorHueMatchSkin(origCol, uSkinColor);
+        float handSafety = smoothstep(0.18, 0.45, wHand) + smoothstep(0.86, 0.93, tArm) * smoothstep(0.3, 0.6, wArm);
+        float neckSafety = smoothstep(0.18, 0.46, wNeck);
+        float isSkin = clamp(max(texSkin, max(handSafety, neckSafety * texSkin)), 0.0, 1.0);
+
+        // Preserve each athlete's original folds, collars, skirts, seams & fabric texture detail
+        float shading = mix(0.58, 1.18, clamp(pow(max(0.0, origLum), 0.72) * 1.15, 0.0, 1.0));
+
+        float isShoe = smoothstep(0.32, 0.62, wFoot) * (1.0 - smoothstep(uAnkleY + 0.012, uAnkleY + 0.042, vBodyPos.y));
+        float isBottomZone = clamp(
+          smoothstep(uWaistY + 0.025, uWaistY - 0.025, vBodyPos.y) * smoothstep(0.25, 0.55, wTorso + wLeg) +
+          smoothstep(0.35, 0.65, wThigh + wCalf),
           0.0,
           1.0
-        );
+        ) * (1.0 - isShoe);
+        float isTopZone = clamp(1.0 - isBottomZone - isShoe, 0.0, 1.0);
 
-        // Guaranteed bare hand/wrist/neck masks driven by true bone weights
-        float strictHandMask = clamp(smoothstep(0.10, 0.34, wHand) + isArmPixel * smoothstep(0.84, 0.90, tArm), 0.0, 1.0);
-        float strictNeckMask = smoothstep(0.16, 0.44, wNeck) * (1.0 - isArmPixel);
+        vec3 targetTint = uTopColor * isTopZone + uBottomColor * isBottomZone + uShoeColor * isShoe;
+        vec3 styledGarment = mix(origCol, targetTint * shading, uTintStrength);
 
-        // V-neck collar geometry for crisp neck-to-outfit separation
-        float vDepth = clamp((uNeckY - vBodyPos.y) / 0.14, 0.0, 1.0);
-        float vHalfWidth = (1.0 - vDepth) * 0.072;
-        float insideVNeck = isTorsoPixel * isFront * step(abs(vBodyPos.x), vHalfWidth) * step(uNeckY - 0.135, vBodyPos.y);
-        float vNeckBorder = isTorsoPixel * isFront
-          * step(uNeckY - 0.155, vBodyPos.y)
-          * smoothstep(vHalfWidth + 0.026, vHalfWidth + 0.016, abs(vBodyPos.x))
-          * (1.0 - step(abs(vBodyPos.x), vHalfWidth));
-
-        vec3 outCol = skinTone;
-        float isSkinFinal = 1.0;
-        noubRoughnessOut = 0.80;
-
-        if (uOutfitIndex < 0.5) {
-          // 0: KILL BILL YELLOW TRACKSUIT + classic yellow/white athletic sneakers
-          vec3 suitY = vec3(0.95, 0.77, 0.06) * fabricFold;
-          vec3 stripeB = vec3(0.055, 0.065, 0.085) * (0.85 + fabricFold * 0.15);
-          float armSkin = strictHandMask;
-          float neckSkin = clamp(max(strictNeckMask, insideVNeck * 0.45), 0.0, 1.0);
-          isSkinFinal = clamp(max(armSkin, neckSkin), 0.0, 1.0);
-
-          vec3 suitCol = suitY;
-          float armCuff = isArmPixel * smoothstep(0.79, 0.815, tArm) * (1.0 - smoothstep(0.84, 0.865, tArm));
-          float armStripe = isArmPixel * smoothstep(0.58, 0.78, outArm) * (1.0 - armSkin);
-          float torsoSideStripe = isTorsoPixel * smoothstep(0.148, 0.178, abs(vBodyPos.x)) * step(vBodyPos.y, uChestY + 0.04);
-          float chestZip = isTorsoPixel * isFront * smoothstep(0.0085, 0.004, abs(vBodyPos.x)) * step(uHipsY - 0.01, vBodyPos.y);
-          float collarTrim = isTorsoPixel * smoothstep(uNeckY - 0.040, uNeckY - 0.018, vBodyPos.y) * step(abs(vBodyPos.x), 0.10) * (1.0 - strictNeckMask);
-          float legStripe = isLegPixel * smoothstep(0.58, 0.80, outLeg) * (1.0 - isSneakerPixel);
-          float waistSeam = isTorsoPixel * smoothstep(0.008, 0.003, abs(vBodyPos.y - uWaistY));
-
-          float blk = clamp(max(max(armCuff, armStripe), max(max(torsoSideStripe * 0.30, chestZip), max(collarTrim, max(legStripe, waistSeam * 0.45)))), 0.0, 1.0);
-          suitCol = mix(suitY, stripeB, blk);
-
-          if (isSneakerPixel > 0.5) {
-            outCol = buildAthleticSneaker(vec3(0.94, 0.76, 0.06), vec3(0.07, 0.08, 0.11), vBodyPos.y, frontZ, outLeg);
-            isSkinFinal = 0.0;
-            noubRoughnessOut = 0.78;
-          } else {
-            outCol = mix(suitCol, skinTone, isSkinFinal);
-            noubRoughnessOut = mix(0.78, 0.80, isSkinFinal);
-          }
-        } else if (uOutfitIndex < 1.5) {
-          // 1: BRUCE LEE GOLDEN JUMPSUIT + twin black stripes + gold/white runners
-          vec3 suitY = vec3(0.94, 0.68, 0.03) * fabricFold;
-          vec3 stripeB = vec3(0.05, 0.055, 0.065) * (0.86 + fabricFold * 0.14);
-          float armSkin = strictHandMask;
-          float neckSkin = strictNeckMask;
-          isSkinFinal = clamp(max(armSkin, neckSkin), 0.0, 1.0);
-
-          float twinArmBand = smoothstep(0.32, 0.58, outArm)
-            * smoothstep(0.11, 0.18, abs(armFwd))
-            * (1.0 - smoothstep(0.42, 0.54, abs(armFwd)));
-          float armStripe = isArmPixel * twinArmBand * (1.0 - armSkin);
-          float armCuff = isArmPixel * smoothstep(0.80, 0.82, tArm) * (1.0 - smoothstep(0.84, 0.86, tArm));
-
-          float twinLegBand = smoothstep(0.32, 0.58, outLeg)
-            * smoothstep(0.11, 0.18, abs(legFwd))
-            * (1.0 - smoothstep(0.42, 0.54, abs(legFwd)));
-          float legStripe = isLegPixel * twinLegBand * (1.0 - isSneakerPixel);
-
-          float shoulderBridge = isTorsoPixel * smoothstep(0.115, 0.145, abs(vBodyPos.x)) * step(uChestY - 0.03, vBodyPos.y)
-            * smoothstep(0.008, 0.015, abs(vBodyPos.z)) * (1.0 - smoothstep(0.042, 0.056, abs(vBodyPos.z)));
-          float waistBand = isTorsoPixel * smoothstep(0.014, 0.006, abs(vBodyPos.y - uWaistY));
-          float mandarinZip = isTorsoPixel * isFront * smoothstep(0.006, 0.002, abs(vBodyPos.x)) * step(uChestY + 0.01, vBodyPos.y);
-
-          float blk = clamp(max(max(armStripe, armCuff), max(legStripe, max(shoulderBridge, max(waistBand, mandarinZip)))), 0.0, 1.0);
-          vec3 suitCol = mix(suitY, stripeB, blk);
-
-          if (isSneakerPixel > 0.5) {
-            outCol = buildAthleticSneaker(vec3(0.92, 0.68, 0.04), vec3(0.08, 0.09, 0.12), vBodyPos.y, frontZ, outLeg);
-            isSkinFinal = 0.0;
-            noubRoughnessOut = 0.78;
-          } else {
-            outCol = mix(suitCol, skinTone, isSkinFinal);
-            noubRoughnessOut = mix(0.76, 0.80, isSkinFinal);
-          }
-        } else if (uOutfitIndex < 2.5) {
-          // 2: TAEKWONDO DOBOK (pure white cotton uniform, black belt, bare forearms, white training sneakers)
-          vec3 dobokWhite = vec3(0.90, 0.92, 0.95) * fabricFold;
-          vec3 beltBlack = vec3(0.06, 0.065, 0.075) * (0.88 + fabricFold * 0.12);
-
-          float armSkin = clamp(smoothstep(0.10, 0.30, wHand) + isArmPixel * smoothstep(0.70, 0.75, tArm), 0.0, 1.0);
-          float legSkin = isLegPixel * smoothstep(0.86, 0.90, tLeg) * (1.0 - isSneakerPixel);
-          float neckSkin = clamp(max(strictNeckMask, insideVNeck), 0.0, 1.0);
-          isSkinFinal = clamp(max(max(armSkin, legSkin), neckSkin), 0.0, 1.0);
-
-          float beltBand = isTorsoPixel * smoothstep(0.030, 0.024, abs(vBodyPos.y - uWaistY));
-          float beltKnot = isTorsoPixel * isFront * step(abs(vBodyPos.x), 0.034) * step(abs(vBodyPos.y - (uWaistY - 0.01)), 0.038);
-          float tailSpan = clamp((uWaistY - 0.02 - vBodyPos.y) / 0.22, 0.0, 1.0);
-          float tailL = step(vBodyPos.y, uWaistY - 0.015) * step(uWaistY - 0.24, vBodyPos.y)
-            * smoothstep(0.020, 0.012, abs(vBodyPos.x - (0.018 + tailSpan * 0.055)));
-          float tailR = step(vBodyPos.y, uWaistY - 0.015) * step(uWaistY - 0.24, vBodyPos.y)
-            * smoothstep(0.020, 0.012, abs(vBodyPos.x + (0.018 + tailSpan * 0.055)));
-          float beltTail = (isTorsoPixel + isLegPixel) * isFront * clamp(tailL + tailR, 0.0, 1.0);
-
-          float sleeveHem = isArmPixel * smoothstep(0.675, 0.69, tArm) * (1.0 - smoothstep(0.70, 0.72, tArm));
-          float pantHem = isLegPixel * smoothstep(0.84, 0.855, tLeg) * (1.0 - smoothstep(0.865, 0.88, tLeg));
-          float blackMask = clamp(max(max(vNeckBorder, beltBand), max(max(beltKnot, beltTail), max(sleeveHem, pantHem) * 0.18)), 0.0, 1.0);
-
-          if (isSneakerPixel > 0.5) {
-            outCol = buildAthleticSneaker(vec3(0.92, 0.94, 0.96), vec3(0.10, 0.13, 0.18), vBodyPos.y, frontZ, outLeg);
-            isSkinFinal = 0.0;
-            noubRoughnessOut = 0.80;
-          } else {
-            vec3 suitCol = mix(dobokWhite, beltBlack, blackMask);
-            outCol = mix(suitCol, skinTone, isSkinFinal * (1.0 - beltTail));
-            noubRoughnessOut = mix(0.94, 0.80, isSkinFinal * (1.0 - beltTail));
-          }
-        } else if (uOutfitIndex < 3.5) {
-          // 3: DIVER WETSUIT (matte navy neoprene, aqua seams, sporty water sneakers — no leather boots!)
-          vec3 neoDark = vec3(0.07, 0.13, 0.19) * (0.82 + fabricFold * 0.26);
-          vec3 neoPanel = vec3(0.12, 0.22, 0.32) * (0.84 + fabricFold * 0.22);
-          vec3 neoPad = vec3(0.055, 0.075, 0.10) * (0.88 + fabricFold * 0.18);
-          vec3 seamAqua = vec3(0.10, 0.78, 0.90);
-          vec3 zipGold = vec3(0.92, 0.70, 0.08);
-
-          float armSkin = strictHandMask;
-          float neckSkin = strictNeckMask;
-          isSkinFinal = clamp(max(armSkin, neckSkin), 0.0, 1.0);
-
-          float sidePanel = isTorsoPixel * smoothstep(0.095, 0.115, abs(vBodyPos.x)) * step(vBodyPos.y, uChestY + 0.02);
-          float aquaSeamTorso = isTorsoPixel * smoothstep(0.010, 0.004, abs(abs(vBodyPos.x) - 0.105)) * step(vBodyPos.y, uChestY + 0.02) * step(uHipsY - 0.02, vBodyPos.y);
-          float aquaSeamArm = isArmPixel * smoothstep(0.76, 0.88, outArm) * (1.0 - armSkin);
-          float aquaWristRing = isArmPixel * smoothstep(0.80, 0.818, tArm) * (1.0 - smoothstep(0.832, 0.85, tArm));
-          float aquaSeamLeg = isLegPixel * smoothstep(0.78, 0.89, outLeg) * (1.0 - isSneakerPixel);
-          float aquaCollarRing = isTorsoPixel * smoothstep(0.012, 0.004, abs(vBodyPos.y - (uNeckY - 0.045))) * step(abs(vBodyPos.x), 0.115);
-
-          float elbowPad = isArmPixel * smoothstep(0.42, 0.46, tArm) * (1.0 - smoothstep(0.55, 0.59, tArm)) * smoothstep(0.25, 0.55, -armFwd);
-          float kneePad = isLegPixel * smoothstep(0.43, 0.47, tLeg) * (1.0 - smoothstep(0.56, 0.60, tLeg)) * smoothstep(0.15, 0.45, legFwd);
-          float chestZip = isTorsoPixel * isFront * smoothstep(0.007, 0.003, abs(vBodyPos.x)) * step(uHipsY + 0.05, vBodyPos.y) * step(vBodyPos.y, uNeckY - 0.05);
-
-          vec3 suitCol = mix(neoDark, neoPanel, sidePanel);
-          suitCol = mix(suitCol, neoPad, clamp(elbowPad + kneePad, 0.0, 1.0));
-          float aquaMask = clamp(max(max(aquaSeamTorso, aquaSeamArm), max(aquaWristRing, max(aquaSeamLeg, aquaCollarRing))), 0.0, 1.0);
-          suitCol = mix(suitCol, seamAqua, aquaMask);
-          suitCol = mix(suitCol, zipGold, chestZip);
-
-          if (isSneakerPixel > 0.5) {
-            outCol = buildAthleticSneaker(vec3(0.10, 0.24, 0.36), seamAqua, vBodyPos.y, frontZ, outLeg);
-            isSkinFinal = 0.0;
-            noubRoughnessOut = 0.76;
-          } else {
-            outCol = mix(suitCol, skinTone, isSkinFinal);
-            noubRoughnessOut = mix(0.58, 0.80, isSkinFinal);
-          }
-        } else {
-          // 4: HUMAN SKIN FOUNDATION (الجلد البشري)
-          // Pure matte natural human skin matching the face & fingers across arms, shoulders, legs & neck,
-          // paired ONLY with soft matte cotton athletic tank top, heather cotton shorts & white running sneakers!
-          vec3 cottonTank = vec3(0.84, 0.87, 0.90) * fabricFold;
-          vec3 cottonShorts = vec3(0.28, 0.33, 0.39) * fabricFold;
-          vec3 cottonTrim = vec3(0.58, 0.65, 0.72);
-
-          // Rounded cotton sports tank top with narrow shoulder straps
-          float scoopDepth = max(0.0, 1.0 - abs(vBodyPos.x) / 0.075);
-          float topCutY = (uNeckY - 0.072) - scoopDepth * 0.055 * isFront;
-          float strapWidth = smoothstep(0.135, 0.120, abs(vBodyPos.x)) * smoothstep(0.060, 0.078, abs(vBodyPos.x));
-          float tankBody = isTorsoPixel
-            * smoothstep(uWaistY + 0.004, uWaistY + 0.016, vBodyPos.y)
-            * smoothstep(topCutY + 0.012, topCutY - 0.004, vBodyPos.y)
-            * (1.0 - isArmPixel);
-          float tankStraps = isTorsoPixel
-            * step(topCutY - 0.01, vBodyPos.y)
-            * smoothstep(uNeckY - 0.020, uNeckY - 0.034, vBodyPos.y)
-            * strapWidth
-            * (1.0 - isArmPixel);
-          float tankMask = clamp(max(tankBody, tankStraps), 0.0, 1.0);
-
-          // Soft mid-thigh cotton gym shorts (exposing knees, calves & ankles as natural human skin!)
-          float shortsMask = clamp(
-            (isTorsoPixel * smoothstep(uWaistY + 0.028, uWaistY + 0.014, vBodyPos.y)
-            + isLegPixel * smoothstep(0.25, 0.22, tLeg)) * (1.0 - isArmPixel),
-            0.0,
-            1.0
-          );
-
-          if (isSneakerPixel > 0.5) {
-            outCol = buildAthleticSneaker(vec3(0.90, 0.92, 0.95), vec3(0.25, 0.56, 0.78), vBodyPos.y, frontZ, outLeg);
-            isSkinFinal = 0.0;
-            noubRoughnessOut = 0.80;
-          } else {
-            float waistTrim = isTorsoPixel * smoothstep(0.009, 0.003, abs(vBodyPos.y - (uWaistY + 0.014)));
-            vec3 shortsCol = mix(cottonShorts, cottonTrim, waistTrim * 0.55);
-            vec3 col = mix(skinTone, cottonTank, tankMask);
-            col = mix(col, shortsCol, shortsMask);
-            float baseCover = clamp(max(tankMask, shortsMask), 0.0, 1.0);
-            outCol = col;
-            isSkinFinal = 1.0 - baseCover;
-            noubRoughnessOut = mix(0.94, 0.80, isSkinFinal);
-          }
-        }
-
-        diffuseColor.rgb = outCol;
+        diffuseColor.rgb = mix(styledGarment, origCol, isSkin);
         `,
-      )
-      .replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
-        roughnessFactor = noubRoughnessOut;`,
       );
   };
 
@@ -835,30 +601,26 @@ function attachOutfitShader(
 }
 
 /**
- * Applies switchable multi-outfit system across all female and male athletes
- * using exact skeletal bone weights for crisp, zero-bleed separation between
- * clothing and natural skin matching each athlete's real face.
+ * Preserves each athlete's own original built-in outfit mesh & fabric details
+ * while applying varied, harmonious natural clothing colors without altering skin, face, or hair.
  */
-export function applyOutfitSystemToAthlete(
+export function applyNativeOutfitStyleToAthlete(
   modelRoot: THREE.Object3D,
   meta: AthleteDesignMeta,
   landmarks: RigLandmarks,
-  initialOutfit: OutfitId,
   track: <T extends { dispose: () => void }>(res: T) => T,
-): AthleteOutfitController {
+): void {
   modelRoot.updateMatrixWorld(true);
   const skinColor = extractHeadSkinColor(modelRoot);
-  let currentOutfit: OutfitId = initialOutfit;
 
-  const uniforms: OutfitUniforms = {
-    uOutfitIndex: { value: getOutfitMeta(initialOutfit).shaderIndex },
+  const uniforms: NativePaletteUniforms = {
+    uTopColor: { value: new THREE.Color(meta.topColorHex) },
+    uBottomColor: { value: new THREE.Color(meta.bottomColorHex) },
+    uShoeColor: { value: new THREE.Color(meta.shoeColorHex) },
     uSkinColor: { value: skinColor },
-    uNeckY: { value: landmarks.neckY },
-    uChestY: { value: landmarks.chestY },
+    uTintStrength: { value: meta.tintStrength },
     uWaistY: { value: landmarks.waistY },
-    uHipsY: { value: landmarks.hipsY },
     uAnkleY: { value: landmarks.ankleY },
-    uFrontSign: { value: landmarks.frontSign },
   };
 
   modelRoot.traverse((child) => {
@@ -879,8 +641,8 @@ export function applyOutfitSystemToAthlete(
           name: bm.name,
           map: bm.map,
           color: 0xffffff,
-          roughness: 0.60,
-          metalness: 0.04,
+          roughness: 0.65,
+          metalness: 0.02,
           transparent: bm.transparent,
           opacity: bm.opacity,
           alphaTest: bm.alphaTest,
@@ -902,13 +664,11 @@ export function applyOutfitSystemToAthlete(
           cloned.metalness = 0.02;
           cloned.envMapIntensity = 0.38;
         } else if (matName.includes('head')) {
-          // Real photographic head, eyes, lips — keep crisp & natural
           cloned.roughness = Math.max(0.50, cloned.roughness || 0.54);
           cloned.metalness = 0.0;
           cloned.envMapIntensity = 0.45;
         } else {
-          // Body mesh: attach anatomical zero-bleed multi-outfit shader
-          attachOutfitShader(cloned, meta, landmarks, skinColor, uniforms);
+          attachNativeOutfitShader(cloned, meta, uniforms);
         }
         cloned.needsUpdate = true;
       }
@@ -918,13 +678,4 @@ export function applyOutfitSystemToAthlete(
 
     mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
   });
-
-  return {
-    setOutfit: (outfitId: OutfitId) => {
-      if (currentOutfit === outfitId) return;
-      currentOutfit = outfitId;
-      uniforms.uOutfitIndex.value = getOutfitMeta(outfitId).shaderIndex;
-    },
-    getOutfit: () => currentOutfit,
-  };
 }

@@ -4,6 +4,7 @@ import {
   Dumbbell,
   Eye,
   EyeOff,
+  Layers,
   Mic,
   Minus,
   Move,
@@ -12,7 +13,6 @@ import {
   Plus,
   RotateCcw,
   RotateCw,
-  Shirt,
   Square,
   Users,
   X,
@@ -24,14 +24,12 @@ import {
   CameraAngleId,
   ControlMode,
   GenderGroup,
-  OutfitId,
   ViewSelection,
   VoiceCommand,
   WorkoutId,
   WorkoutStatus,
 } from '../types/sports';
 import { getAthletesByGender } from '../sports/athleteCatalog';
-import { OUTFIT_CATALOG } from '../sports/outfitCatalog';
 import {
   CAMERA_ANGLES,
   formatRepProgress,
@@ -41,7 +39,7 @@ import {
 } from '../sports/workoutRules';
 import { VoiceCommandDrawer } from './VoiceCommandDrawer';
 
-export type ToolDrawerId = 'designs' | 'outfits' | 'workouts' | 'voice' | 'camera' | null;
+export type ToolDrawerId = 'designs' | 'workouts' | 'voice' | 'camera' | null;
 
 interface SideMenuPanelProps {
   railVisible: boolean;
@@ -53,9 +51,7 @@ interface SideMenuPanelProps {
   onChangeGender: (gender: GenderGroup) => void;
   viewSelection: ViewSelection;
   onSelectView: (selection: ViewSelection) => void;
-  outfitsByAthlete: Record<AthleteId, OutfitId>;
-  onChangeOutfit: (outfitId: OutfitId) => void;
-  onApplyOutfitToAll: (outfitId: OutfitId) => void;
+  onOpenAnatomy: () => void;
   controlMode: ControlMode;
   onChangeControlMode: (mode: ControlMode) => void;
   activeWorkout: WorkoutId | null;
@@ -114,9 +110,7 @@ export const SideMenuPanel: React.FC<SideMenuPanelProps> = ({
   onChangeGender,
   viewSelection,
   onSelectView,
-  outfitsByAthlete,
-  onChangeOutfit,
-  onApplyOutfitToAll,
+  onOpenAnatomy,
   controlMode,
   onChangeControlMode,
   activeWorkout,
@@ -142,11 +136,6 @@ export const SideMenuPanel: React.FC<SideMenuPanelProps> = ({
   const designs = getAthletesByGender(gender);
   const selectedMeta =
     viewSelection === 'all' ? null : designs.find((a) => a.id === viewSelection) ?? null;
-
-  const currentOutfitId: OutfitId =
-    viewSelection === 'all'
-      ? outfitsByAthlete['01']
-      : outfitsByAthlete[viewSelection] ?? 'kill_bill';
 
   const toggleDrawer = (id: Exclude<ToolDrawerId, null>) => {
     onSelectDrawer(activeDrawer === id ? null : id);
@@ -177,25 +166,17 @@ export const SideMenuPanel: React.FC<SideMenuPanelProps> = ({
       ? isAr
         ? 'الشخصيات (1–10)'
         : 'Athletes (1–10)'
-      : activeDrawer === 'outfits'
-        ? selectedMeta
+      : activeDrawer === 'workouts'
+        ? isAr
+          ? 'التمارين والحركة'
+          : 'Workouts & Motion'
+        : activeDrawer === 'voice'
           ? isAr
-            ? `طقم ${selectedMeta.nameAr} (#${selectedMeta.id})`
-            : `${selectedMeta.nameEn}'s Outfit`
+            ? 'الأوامر الصوتية'
+            : 'Voice Commands'
           : isAr
-            ? 'الأطقم الرياضية (للجميع)'
-            : 'Athletic Outfits (All)'
-        : activeDrawer === 'workouts'
-          ? isAr
-            ? 'التمارين والحركة'
-            : 'Workouts & Motion'
-          : activeDrawer === 'voice'
-            ? isAr
-              ? 'الأوامر الصوتية'
-              : 'Voice Commands'
-            : isAr
-              ? 'الكاميرا والتقريب'
-              : 'Camera & Zoom';
+            ? 'الكاميرا والتقريب'
+            : 'Camera & Zoom';
 
   return (
     <>
@@ -226,20 +207,29 @@ export const SideMenuPanel: React.FC<SideMenuPanelProps> = ({
 
         <button
           type="button"
-          onClick={() => toggleDrawer('outfits')}
-          title={isAr ? 'الأطقم الرياضية' : 'Athletic Outfits'}
-          aria-label={isAr ? 'الأطقم الرياضية' : 'Athletic Outfits'}
-          aria-pressed={activeDrawer === 'outfits'}
-          style={
-            activeDrawer === 'outfits'
-              ? iconBtnActive
-              : currentOutfitId !== 'kill_bill'
-                ? iconBtnHintGlow
-                : iconBtnBase
+          onClick={onOpenAnatomy}
+          title={
+            selectedMeta
+              ? isAr
+                ? `الطبقات التشريحية · ${selectedMeta.nameAr}`
+                : `Anatomy Layers · ${selectedMeta.nameEn}`
+              : isAr
+                ? 'الطبقات التشريحية للشخصية'
+                : 'Character Anatomy Layers'
           }
-          className="w-9 h-9 sm:w-11 sm:h-11 rounded-full border flex items-center justify-center transition-all duration-150 active:scale-95 shadow-lg"
+          aria-label={
+            selectedMeta
+              ? isAr
+                ? `الطبقات التشريحية · ${selectedMeta.nameAr}`
+                : `Anatomy Layers · ${selectedMeta.nameEn}`
+              : isAr
+                ? 'الطبقات التشريحية للشخصية'
+                : 'Character Anatomy Layers'
+          }
+          style={iconBtnBase}
+          className="w-9 h-9 sm:w-11 sm:h-11 rounded-full border flex items-center justify-center transition-all duration-150 active:scale-95 shadow-lg hover:border-amber-300"
         >
-          <Shirt className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
+          <Layers className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
         </button>
 
         <button
@@ -391,71 +381,24 @@ export const SideMenuPanel: React.FC<SideMenuPanelProps> = ({
                     );
                   })}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={onOpenAnatomy}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-amber-300/50 bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 text-xs font-extrabold flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Layers className="w-4 h-4 shrink-0" />
+                  <span className="truncate">
+                    {selectedMeta
+                      ? isAr
+                        ? `تشريح وطبقات ${selectedMeta.nameAr} (#${selectedMeta.id})`
+                        : `Inspect ${selectedMeta.nameEn}'s Anatomy`
+                      : isAr
+                        ? 'عرض الطبقات التشريحية'
+                        : 'Inspect Anatomy Layers'}
+                  </span>
+                </button>
               </>
-            )}
-
-            {activeDrawer === 'outfits' && (
-              <div className="space-y-2">
-                <p className="text-[10.5px] opacity-75 leading-relaxed">
-                  {selectedMeta
-                    ? isAr
-                      ? 'يتم تغيير طقم اللاعب المختار فقط. يمكنك تطبيقه على الجميع بالأسفل.'
-                      : 'Updates the selected athlete only, or apply to everyone below.'
-                    : isAr
-                      ? 'اختر الطقم ليتم تطبيقه فوراً على الشخصيات العشر مع فصل كامل عن الجلد.'
-                      : 'Switch outfit instantly across all 10 athletes with full skin separation.'}
-                </p>
-
-                <div className="space-y-1.5">
-                  {OUTFIT_CATALOG.map((outfit) => {
-                    const active = currentOutfitId === outfit.id;
-                    return (
-                      <button
-                        key={outfit.id}
-                        type="button"
-                        onClick={() => onChangeOutfit(outfit.id)}
-                        className={`w-full text-start p-2.5 rounded-xl border flex items-center gap-2.5 transition-all min-h-[48px] ${
-                          active
-                            ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm'
-                            : 'bg-white/5 hover:bg-white/15 border-white/12'
-                        }`}
-                      >
-                        {/* Live dual swatch circle */}
-                        <span
-                          className="w-8 h-8 rounded-full border shrink-0 relative overflow-hidden"
-                          style={{
-                            borderColor: active ? '#03263B' : 'rgba(255,255,255,0.28)',
-                            background: `linear-gradient(135deg, ${outfit.swatchPrimary} 55%, ${outfit.swatchSecondary} 55%)`,
-                          }}
-                          aria-hidden="true"
-                        />
-                        <div className="min-w-0 flex-1 leading-tight">
-                          <div className="text-xs font-extrabold truncate">
-                            {isAr ? outfit.labelAr : outfit.labelEn}
-                          </div>
-                          <div
-                            className={`text-[10px] truncate mt-0.5 ${
-                              active ? 'text-slate-900/80 font-semibold' : 'opacity-70'
-                            }`}
-                          >
-                            {isAr ? outfit.descAr : outfit.descEn}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {selectedMeta && (
-                  <button
-                    type="button"
-                    onClick={() => onApplyOutfitToAll(currentOutfitId)}
-                    className="w-full min-h-[38px] rounded-lg border border-amber-300/50 bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 text-[11px] font-bold transition-colors"
-                  >
-                    {isAr ? 'تطبيق هذا الطقم على الـ 10 شخصيات' : 'Apply This Outfit to All 10'}
-                  </button>
-                )}
-              </div>
             )}
 
             {activeDrawer === 'workouts' && (

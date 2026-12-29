@@ -2,7 +2,6 @@ import {
   AthleteId,
   CameraAngleId,
   GenderGroup,
-  OutfitId,
   VoiceCommand,
   WorkoutId,
 } from '../types/sports';
@@ -142,16 +141,8 @@ function detectWorkout(norm: string): WorkoutId | undefined {
   return undefined;
 }
 
-function detectOutfit(norm: string): OutfitId | undefined {
-  if (/(?:تايكوندو|دوبوك|كاراتيه|taekwondo|dobok)/.test(norm)) return 'taekwondo';
-  if (/(?:بروس لي|بروسلي|bruce ?lee)/.test(norm)) return 'bruce_lee';
-  if (/(?:كيل بل|كيلبيل|kill ?bill)/.test(norm)) return 'kill_bill';
-  if (/(?:غطاس|غوص|غطس|سباحه|wetsuit|diver|diving|neoprene)/.test(norm)) return 'wetsuit';
-  if (/(?:الجلد البشري|جلد بشري|بشره|جلد طبيعي|شورت|اساس|بدون بدله|عاري|skin|base skin|human skin|shorts)/.test(norm)) {
-    return 'base_skin';
-  }
-  if (/\bجلد\b/.test(norm)) return 'base_skin';
-  return undefined;
+function detectOpenAnatomy(norm: string): boolean {
+  return /(?:تشريح|التشريح|الطبقات|العضلات|الهيكل العظمي|الاعصاب|anatomy|layers|skeleton|organs)/.test(norm);
 }
 
 function detectAngle(norm: string): CameraAngleId | undefined {
@@ -198,20 +189,6 @@ const WORKOUT_EN: Record<WorkoutId, string> = {
   barbell_curl: 'barbell curls',
   pushup: 'push-ups',
 };
-const OUTFIT_AR: Record<OutfitId, string> = {
-  kill_bill: 'بدلة كيل بل الصفراء',
-  bruce_lee: 'بدلة بروس لي',
-  taekwondo: 'طقم التايكوندو',
-  wetsuit: 'بدلة الغطاس',
-  base_skin: 'الجلد البشري والشورت الرياضي',
-};
-const OUTFIT_EN: Record<OutfitId, string> = {
-  kill_bill: 'Kill Bill tracksuit',
-  bruce_lee: 'Bruce Lee jumpsuit',
-  taekwondo: 'Taekwondo dobok',
-  wetsuit: 'Diver wetsuit',
-  base_skin: 'Human Skin & Athletic Shorts',
-};
 
 /**
  * Deterministic Arabic (Egyptian colloquial + MSA) & English voice command parser.
@@ -253,16 +230,14 @@ export function parseLocalVoiceCommand(rawText: string, lang: 'ar' | 'en' = 'ar'
     cmd.action = 'show_ui';
     matched = true;
   } else if (/(?:كلهم|الجميع|اعرض الكل|العشره|all 10|everyone|show all)/.test(norm)) {
-    if (!/(?:لبس|طقم|بدله|outfit)/.test(norm)) {
-      cmd.action = 'set_view_all';
-      matched = true;
-    }
+    cmd.action = 'set_view_all';
+    matched = true;
   }
 
   const workout = detectWorkout(norm);
   const sets = extractSets(norm);
   const reps = extractReps(norm, sets);
-  const outfit = detectOutfit(norm);
+  const openAnatomy = detectOpenAnatomy(norm);
   const angle = detectAngle(norm);
   const gender = detectGender(norm);
   const athleteId = detectAthleteId(norm);
@@ -281,11 +256,8 @@ export function parseLocalVoiceCommand(rawText: string, lang: 'ar' | 'en' = 'ar'
     matched = true;
   }
 
-  if (outfit) {
-    cmd.outfit = outfit;
-    if (/(?:كلهم|الجميع|الكل|للكل|العشره|all|everyone)/.test(norm)) {
-      cmd.applyOutfitToAll = true;
-    }
+  if (openAnatomy && !workout) {
+    cmd.action = 'open_anatomy';
     matched = true;
   }
   if (angle) {
@@ -331,10 +303,6 @@ export function parseLocalVoiceCommand(rawText: string, lang: 'ar' | 'en' = 'ar'
     enParts.push(`Updated target to ${cmd.reps ?? 3} reps${cmd.sets && cmd.sets > 1 ? ` × ${cmd.sets} sets` : ''}`);
   }
 
-  if (cmd.outfit) {
-    arParts.push(`تغيير الطقم إلى ${OUTFIT_AR[cmd.outfit]}`);
-    enParts.push(`Outfit set to ${OUTFIT_EN[cmd.outfit]}`);
-  }
   if (cmd.gender) {
     arParts.push(cmd.gender === 'male' ? 'عرض الرجال' : 'عرض السيدات');
     enParts.push(cmd.gender === 'male' ? 'Switched to Men' : 'Switched to Women');
@@ -352,7 +320,10 @@ export function parseLocalVoiceCommand(rawText: string, lang: 'ar' | 'en' = 'ar'
     enParts.push(`Moved camera`);
   }
   if (arParts.length === 0) {
-    if (cmd.action === 'stop') {
+    if (cmd.action === 'open_anatomy') {
+      arParts.push('فتح الطبقات التشريحية');
+      enParts.push('Opening anatomy layers');
+    } else if (cmd.action === 'stop') {
       arParts.push('تم إيقاف التمرين');
       enParts.push('Workout stopped');
     } else if (cmd.action === 'pause') {

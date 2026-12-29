@@ -20,6 +20,8 @@ describe('Athlete Catalog (Women and Men)', () => {
       assert.ok(a.sportEn.length > 0);
       assert.ok(a.targetHeightM >= 1.65 && a.targetHeightM <= 1.76);
       assert.match(a.modelUrl, /^\/models\/athletes\/\d\d_.+\.glb$/);
+      assert.match(a.topColorHex, /^#[0-9A-Fa-f]{6}$/);
+      assert.match(a.bottomColorHex, /^#[0-9A-Fa-f]{6}$/);
     }
   });
 
@@ -35,7 +37,11 @@ describe('Athlete Catalog (Women and Men)', () => {
       assert.ok(a.sportEn.length > 0);
       assert.ok(a.targetHeightM >= 1.74 && a.targetHeightM <= 1.88);
       assert.match(a.modelUrl, /^\/models\/athletes_male\/\d\d_.+\.glb$/);
+      assert.match(a.topColorHex, /^#[0-9A-Fa-f]{6}$/);
+      assert.match(a.bottomColorHex, /^#[0-9A-Fa-f]{6}$/);
     }
+    const distinctCombos = new Set(MALE_ATHLETE_DESIGNS.map((a) => `${a.topColorHex}-${a.bottomColorHex}`));
+    assert.equal(distinctCombos.size, 10);
   });
 
   it('returns appropriate group via getAthletesByGender', () => {

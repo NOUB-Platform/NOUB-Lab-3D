@@ -48,15 +48,14 @@ describe('parseLocalVoiceCommand', () => {
     assert.equal(en.reps, 6);
   });
 
-  it('parses outfit commands including Human Skin & Taekwondo', () => {
-    const tkd = parseLocalVoiceCommand('لبسه طقم تايكوندو', 'ar');
-    assert.ok(tkd);
-    assert.equal(tkd.outfit, 'taekwondo');
+  it('parses anatomy inspection commands in Arabic and English', () => {
+    const anatAr = parseLocalVoiceCommand('افتح الطبقات التشريحية', 'ar');
+    assert.ok(anatAr);
+    assert.equal(anatAr.action, 'open_anatomy');
 
-    const skin = parseLocalVoiceCommand('اعرض الجلد البشري للكل', 'ar');
-    assert.ok(skin);
-    assert.equal(skin.outfit, 'base_skin');
-    assert.equal(skin.applyOutfitToAll, true);
+    const anatEn = parseLocalVoiceCommand('show anatomy layers', 'en');
+    assert.ok(anatEn);
+    assert.equal(anatEn.action, 'open_anatomy');
   });
 
   it('parses stop, speed, gender, athlete, and returns null for chatter', () => {

@@ -126,17 +126,17 @@ export function resolveCameraGoal(
   const tanHalfHFov = tanHalfVFov * safeAspect;
 
   if (isAll) {
-    // 10 pedestals spaced 1.04m apart span ~10.2m edge-to-edge (+ breathing margin = 10.8m)
-    const lineupSpanWidth = 10.8;
-    const distToFitWidth = (lineupSpanWidth * 0.5) / Math.max(0.18, tanHalfHFov);
+    // 10 pedestals spaced 1.04m apart span ~10.12m outer edge-to-edge (+ breathing margin = 10.9m)
+    const lineupSpanWidth = 10.9;
+    const distToFitWidth = (lineupSpanWidth * 0.5) / Math.max(0.11, tanHalfHFov);
     const distToFitHeight = 3.2 / tanHalfVFov;
-    const neededFrontZ = Math.max(11.6, Math.min(28.0, Math.max(distToFitWidth, distToFitHeight)));
+    const neededFrontZ = Math.max(11.6, Math.min(44.0, Math.max(distToFitWidth, distToFitHeight)));
 
     // Only shift horizontally clear of the floating drawer when drawer is open on desktop
     const sideOffset = drawerOpen && !isPortrait ? (lang === 'ar' ? 0.55 : -0.55) : 0;
     const wideScale = neededFrontZ / 3.4;
     const allX = angleId === 'front' ? sideOffset : base.pos[0] * wideScale * 0.65 + sideOffset;
-    const allY = isPortrait ? 1.85 : Math.max(1.55, base.pos[1] * 1.48);
+    const allY = isPortrait ? 2.15 : Math.max(1.55, base.pos[1] * 1.48);
     const allZ = angleId === 'front' ? neededFrontZ : base.pos[2] * wideScale * 0.85;
     return {
       pos: [allX, allY, allZ],
