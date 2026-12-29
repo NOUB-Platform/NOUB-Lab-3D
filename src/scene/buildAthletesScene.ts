@@ -16,6 +16,7 @@ import {
   normalizeAthleteRoot,
 } from './yellowTracksuitMaterial';
 import { createMixamoWorkoutPlayer, MixamoWorkoutPlayer } from './mixamoWorkoutPlayer';
+import { resolveAssetUrl } from '../utils/assetUrl';
 
 export interface AthletesSceneOptions {
   gender: GenderGroup;
@@ -251,7 +252,7 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
 
   const loadOne = async (meta: AthleteDesignMeta): Promise<void> => {
     try {
-      const gltf = await loadGltfWithRetry(meta.modelUrl);
+      const gltf = await loadGltfWithRetry(resolveAssetUrl(meta.modelUrl));
       if (!gltf || disposed) return;
 
       const slotGroup = new THREE.Group();

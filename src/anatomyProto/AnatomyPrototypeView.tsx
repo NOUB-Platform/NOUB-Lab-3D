@@ -82,6 +82,7 @@ import {
   SchematicNeuralController,
   buildSchematicNeuralLayer,
 } from './neuralPathwayLayer';
+import { resolveAssetUrl } from '../utils/assetUrl';
 
 export type AnatomyDrawerId = 'layers' | 'presets' | 'neural' | 'camera' | 'audit' | null;
 
@@ -658,7 +659,7 @@ export function AnatomyPrototypeView({
     (async () => {
       try {
         if (catalogRef.current.size === 0) {
-          const res = await fetch('/models/anatomy_proto/catalog.json');
+          const res = await fetch(resolveAssetUrl('/models/anatomy_proto/catalog.json'));
           if (!res.ok) throw new Error(`Catalog HTTP ${res.status}`);
           const entries = (await res.json()) as UpstreamCatalogEntry[];
           const map = new Map<string, UpstreamCatalogEntry>();
@@ -668,7 +669,7 @@ export function AnatomyPrototypeView({
 
         const loader = new GLTFLoader();
         loader.setMeshoptDecoder(MeshoptDecoder);
-        const gltf = await loader.loadAsync(MODEL_PATHS[sex]);
+        const gltf = await loader.loadAsync(resolveAssetUrl(MODEL_PATHS[sex]));
         if (cancelled) {
           disposeGroupResources(gltf.scene);
           return;
