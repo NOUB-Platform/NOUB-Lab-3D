@@ -16,7 +16,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import {
@@ -82,7 +82,11 @@ import {
   SchematicNeuralController,
   buildSchematicNeuralLayer,
 } from './neuralPathwayLayer';
-import { resolveAssetUrl } from '../utils/assetUrl';
+import {
+  resolveAssetUrl,
+  fetchJsonWithAssetFallback,
+  loadGltfWithAssetFallback,
+} from '../utils/assetUrl';
 
 export type AnatomyDrawerId = 'layers' | 'presets' | 'neural' | 'camera' | 'audit' | null;
 
@@ -659,9 +663,9 @@ export function AnatomyPrototypeView({
     (async () => {
       try {
         if (catalogRef.current.size === 0) {
-          const res = await fetch(resolveAssetUrl('/models/anatomy_proto/catalog.json'));
-          if (!res.ok) throw new Error(`Catalog HTTP ${res.status}`);
-          const entries = (await res.json()) as UpstreamCatalogEntry[];
+          const entries = await fetchJsonWithAssetFallback<UpstreamCatalogEntry[]>(
+            '/models/anatomy_proto/catalog.json',
+          );
           const map = new Map<string, UpstreamCatalogEntry>();
           for (const e of entries) map.set(e.key, e);
           catalogRef.current = map;
@@ -669,7 +673,7 @@ export function AnatomyPrototypeView({
 
         const loader = new GLTFLoader();
         loader.setMeshoptDecoder(MeshoptDecoder);
-        const gltf = await loader.loadAsync(resolveAssetUrl(MODEL_PATHS[sex]));
+        const gltf = await loadGltfWithAssetFallback<GLTF>(loader, MODEL_PATHS[sex]);
         if (cancelled) {
           disposeGroupResources(gltf.scene);
           return;

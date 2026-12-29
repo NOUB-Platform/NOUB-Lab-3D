@@ -16,7 +16,11 @@ import {
   normalizeAthleteRoot,
 } from './yellowTracksuitMaterial';
 import { createMixamoWorkoutPlayer, MixamoWorkoutPlayer } from './mixamoWorkoutPlayer';
-import { resolveAssetUrl } from '../utils/assetUrl';
+import {
+  resolveAssetUrl,
+  getAssetUrlCandidates,
+  setPreferPublicPrefix,
+} from '../utils/assetUrl';
 
 export interface AthletesSceneOptions {
   gender: GenderGroup;
@@ -230,21 +234,28 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
       loader.load(url, resolve, undefined, reject);
     });
 
-  const loadGltfWithRetry = async (url: string): Promise<GLTF | null> => {
-    const delays = [400, 1000, 2000];
+  const loadGltfWithRetry = async (urlPath: string): Promise<GLTF | null> => {
+    const candidates = getAssetUrlCandidates(urlPath);
+    const delays = [300, 800];
     let lastErr: unknown = null;
-    for (let attempt = 0; attempt <= delays.length; attempt++) {
-      if (disposed) return null;
-      try {
-        return await loadGltfOnce(url);
-      } catch (err) {
-        lastErr = err;
+    for (const cand of candidates) {
+      for (let attempt = 0; attempt <= delays.length; attempt++) {
         if (disposed) return null;
-        if (attempt < delays.length && isTransientLoadError(err)) {
-          await sleepCancellable(delays[attempt]);
-          continue;
+        try {
+          const res = await loadGltfOnce(cand);
+          if (cand.includes('/public/') || cand.startsWith('public/')) {
+            setPreferPublicPrefix(true);
+          }
+          return res;
+        } catch (err) {
+          lastErr = err;
+          if (disposed) return null;
+          if (attempt < delays.length && isTransientLoadError(err)) {
+            await sleepCancellable(delays[attempt]);
+            continue;
+          }
+          break;
         }
-        break;
       }
     }
     throw lastErr;
@@ -252,7 +263,7 @@ export function buildAthletesScene(options: AthletesSceneOptions): AthletesScene
 
   const loadOne = async (meta: AthleteDesignMeta): Promise<void> => {
     try {
-      const gltf = await loadGltfWithRetry(resolveAssetUrl(meta.modelUrl));
+      const gltf = await loadGltfWithRetry(meta.modelUrl);
       if (!gltf || disposed) return;
 
       const slotGroup = new THREE.Group();
